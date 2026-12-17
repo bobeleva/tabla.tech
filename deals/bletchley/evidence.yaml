@@ -78,6 +78,8 @@ items:
   - {id: E20, name: Tracker of the penetration test findings, request: R2, named: false, method: examine, origin: seller,
      printed_as: [tracker]}
   - {id: E21, name: Change calendar, request: R2, named: false, method: examine, origin: seller, printed_as: [change calendar]}
+  - {id: E43, name: Information memorandum, request: R2, named: false, method: examine, origin: seller, printed_as: [],
+     note: "No finding names it in brackets; every claim on page 7 is made in it"}
   # Logs and exports
   - {id: E22, name: Incident log, request: R3, named: true, method: examine, origin: seller,
      printed_as: [incident log, incident reports]}

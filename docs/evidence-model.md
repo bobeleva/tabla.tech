@@ -41,9 +41,11 @@ engineer-months. None records the request side of fieldwork: what was asked for 
    `expires` on an evidence item, optional because the sample memo carries no dates; `href` as in
    `relevant-evidence`. A finding of the unclaimed channel is what OSCAL calls an observation of type
    `discovery`.
-2. From CycloneDX, for the claims register next: an observed claim points at its evidence, a contradicted
-   one at counter-evidence, so the register will cite evidence items and not only findings. `author` and
-   `reviewer` on an evidence item when a deal has more than one examiner.
+2. From CycloneDX, for the claims register: an observed claim points at its evidence, a contradicted one at
+   counter-evidence, and the claim names the item it is made in (CycloneDX keeps the claim's target apart;
+   here the source is the seller's document). The check rebuilds each claim's status from these lists, and
+   a claim may cite only items its findings rest on. `author` and `reviewer` on an evidence item when a deal
+   has more than one examiner.
 3. From SARIF: nothing in the records. The output of a tool run is one evidence item whose `href` is the SARIF
    file; the tool's name, version and command line stay in that file.
 4. tabla's own: the requests with what was not received, every printed source traced to items, and the deal.
@@ -66,3 +68,6 @@ engineer-months. None records the request side of fieldwork: what was asked for 
   why no row covers it. Gaps are reported as notes.
 - The list of second-channel findings and the list of findings preliminary for the legal DD, both on page 9,
   are rebuilt from the records.
+- A claim's status is rebuilt: counter-evidence makes it contradicted, evidence alone observed, neither not
+  verified. Every item a claim cites must be in the evidence of its findings; where a finding prints a vague
+  word, a claim may read it as one item, and the check reports that reading as a note.

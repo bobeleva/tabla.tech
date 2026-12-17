@@ -20,7 +20,8 @@ The one deal here, Project Bletchley, is the sample red-flag memo published at
 - `deals/bletchley/memo_lists.yaml`: the lists the memo prints outside the register.
 - `deals/bletchley/options.yaml`: the options the memo compares for a finding, each costed by the same rule.
 - `deals/bletchley/claims.yaml`: the AI claims register the memo prints, what the seller's documents say
-  against primary evidence, each claim ending as observed, contradicted or not verified.
+  against primary evidence, each claim ending as observed, contradicted or not verified. Each claim names the
+  item it is made in, and the evidence or counter-evidence it ends on.
 - `deals/bletchley/questions.yaml`: the open questions for management.
 - `deals/bletchley/evidence.yaml`: what was requested and received (page 9), and every source a finding
   names, each as an item with its method (examine, interview, test), its origin and the request it came in
@@ -54,13 +55,15 @@ every push.
 | engineers × months × rate of each option | the one-off cost of each option, and the finding's own cost for the recommended one |
 | the evidence items of each finding | the sources the memo prints in brackets for it |
 | the findings marked as found by the second channel, or preliminary for the legal DD | the two lists on page 9 |
+| the evidence and counter-evidence of each claim | its status: observed, contradicted or not verified |
 
 It also requires every finding named in a list, an option, a claim or a question to be in the register.
 
 ## State
 
 Checked against the red-flag memo v0.9: 68 values rebuild to what the memo states, the evidence of all 20
-findings matches the sources printed for them, and the two lists on page 9 rebuild.
+findings matches the sources printed for them, the two lists on page 9 rebuild, and so does the status of
+each of the five tested claims on page 7.
 
 The first run found one difference. The list of specific indemnities on page 7 of v0.9 names F7 and F17,
 and their rows in the register carried no SPA route. The register here has the route on both rows; the
@@ -69,9 +72,11 @@ memo's own register gets the same correction in its next version.
 The evidence layer leaves notes for the memo's next version. Five sources that findings name are in no row
 of the request table on page 9: CI data (F4), an on-call log (F3), product analytics (F11), status history
 (F9) and the feature-flag service (S1). F1, F2 and F11 print "logs" as a source, which names no single log.
+The claim "AI-written, human-verified KIIS" is contradicted by prompt logs, and F11, its finding, names them
+only as "logs".
 
-Not here yet: evidence on the claims register, the claims outside the AI register, an export to OSCAL or
-CycloneDX, and the generator that writes the memo from the records.
+Not here yet: the claims outside the AI register, an export to OSCAL or CycloneDX, and the generator that
+writes the memo from the records.
 
 ## Licences
 

@@ -1,15 +1,20 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Claims register",
-  "description": "What the seller's documents say, what primary evidence shows, and how each claim ends.",
+  "description": "What the seller's documents say, what primary evidence shows, and how each claim ends. A claim's status is rebuilt from its evidence, as in CycloneDX declarations: an observed claim rests on evidence, a contradicted one on counter-evidence.",
   "type": "array",
   "items": {
-    "type": "object", "required": ["claim", "found", "findings"], "additionalProperties": false,
+    "type": "object", "required": ["claim", "found", "findings", "source"], "additionalProperties": false,
     "properties": {
       "claim": {"type": "string", "minLength": 1},
       "found": {"type": "string", "minLength": 1},
       "status": {"enum": ["observed", "contradicted", "not_verified"]},
-      "findings": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][0-9]+$"}, "uniqueItems": true}
+      "findings": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][0-9]+$"}, "uniqueItems": true},
+      "source": {"type": "string", "pattern": "^E[0-9]+$", "description": "The evidence item in which the seller makes the claim."},
+      "evidence": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^E[0-9]+$"},
+                   "description": "Items that show what the claim says."},
+      "counter_evidence": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^E[0-9]+$"},
+                           "description": "Items that show the opposite of what the claim says."}
     }
   }
 }

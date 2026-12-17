@@ -105,6 +105,18 @@ def structure_errors(deal):
         for term in printed_terms(f["stated"].get("sources", [])):
             if resolve(term, evidence) == []:
                 errors.append(f"findings.yaml {f['id']}: the memo prints the source {term!r}, and no evidence item is printed so")
+    by_id = {f["id"]: f for f in records["findings"]}
+    for c in records.get("claims", []):
+        cited = [c["source"]] + c.get("evidence", []) + c.get("counter_evidence", [])
+        errors += [f"claims.yaml {c['claim']!r}: {e} is not in evidence.yaml" for e in cited if e not in item_ids]
+        if not c["findings"]:
+            continue
+        backing = {e for fid in c["findings"] if fid in by_id for e in by_id[fid]["evidence"]}
+        vague = any(term in evidence.get("vague", []) for fid in c["findings"] if fid in by_id
+                    for term in printed_terms(by_id[fid]["stated"].get("sources", [])))
+        for e in c.get("evidence", []) + c.get("counter_evidence", []):
+            if e not in backing and not vague:
+                errors.append(f"claims.yaml {c['claim']!r}: {e} is not in the evidence of {', '.join(c['findings'])}")
     for f in records["findings"]:
         if f.get("first_100_days") and "staffing" not in f.get("cost", {}):
             errors.append(f"findings.yaml {f['id']}: first_100_days needs cost.staffing")
@@ -283,8 +295,24 @@ def main(deal):
         sorted(f["id"] for f in findings if f.get("preliminary", {}).get("confirmed_by") == "legal DD"),
         sorted(lists["preliminary_for_legal_dd"]),
     )
+    # Claims: the status follows from the evidence, as an observed claim needs evidence and a contradicted one
+    # counter-evidence.
+    by_id = {f["id"]: f for f in findings}
+    names = {i["id"]: i["name"] for i in evidence["items"]}
+    claims = load(deal, "claims") if (deal / "claims.yaml").exists() else []
+    for c in claims:
+        for e in [c["source"]] + c.get("evidence", []) + c.get("counter_evidence", []):
+            cited.setdefault(e, []).append("a claim")
+        if "status" in c:
+            rebuilt = ("contradicted" if c.get("counter_evidence")
+                       else "observed" if c.get("evidence") else "not_verified")
+            report.same(f"claim {c['claim']!r} status", rebuilt, c["status"])
+        backing = {e for fid in c["findings"] for e in by_id[fid]["evidence"]}
+        for e in c.get("evidence", []) + c.get("counter_evidence", []):
+            if c["findings"] and e not in backing:
+                notes.append(f"claim {c['claim']!r} reads the 'logs' of {', '.join(c['findings'])} as {e} {names[e]}")
     for item in evidence["items"]:
-        users = ", ".join(cited.get(item["id"], [])) or "no finding"
+        users = ", ".join(sorted(set(cited.get(item["id"], [])))) or "no finding"
         if "gap" in item:
             notes.append(f"{item['id']} {item['name']}, cited by {users}, is in no request: {item['gap']}")
         elif item["id"] not in cited and "note" not in item:
