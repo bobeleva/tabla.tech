@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Findings register",
+  "description": "One record per finding. The check rebuilds every value under `stated` from the rest of the record and the deal parameters.",
+  "type": "array",
+  "items": {"$ref": "#/$defs/finding"},
+  "$defs": {
+    "level": {"enum": ["Low", "Medium", "High"]},
+    "range": {
+      "description": "[low, high]; the check also requires low <= high.",
+      "type": "array", "items": {"type": "number", "minimum": 0}, "minItems": 2, "maxItems": 2
+    },
+    "finding": {
+      "type": "object",
+      "required": ["id", "area", "title", "severity", "likelihood", "confidence", "routes", "stated"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Z][0-9]+$"},
+        "area": {"type": "string", "minLength": 1},
+        "title": {"type": "string", "minLength": 1},
+        "severity": {"$ref": "#/$defs/level", "description": "How bad it is if it happens."},
+        "likelihood": {"$ref": "#/$defs/level", "description": "How likely it is within the holding period."},
+        "confidence": {"$ref": "#/$defs/level", "description": "How well the evidence supports the finding."},
+        "preliminary": {
+          "description": "Present while the finding still waits for another workstream to confirm it.",
+          "type": "object", "required": ["confirmed_by"], "additionalProperties": false,
+          "properties": {"confirmed_by": {"type": "string", "minLength": 1}}
+        },
+        "cost": {
+          "description": "One-off cost of the fix: engineers x months at the deal's rate, plus external spend in the deal currency.",
+          "type": "object", "minProperties": 1, "additionalProperties": false,
+          "properties": {
+            "staffing": {
+              "type": "object", "required": ["engineers", "months"], "additionalProperties": false,
+              "properties": {"engineers": {"$ref": "#/$defs/range"}, "months": {"$ref": "#/$defs/range"}}
+            },
+            "external": {"$ref": "#/$defs/range"}
+          }
+        },
+        "run_rate": {
+          "description": "What the finding changes in yearly cost: hires (of whom `managers` are managers), a direct cost, or a saving.",
+          "type": "object", "minProperties": 1, "additionalProperties": false,
+          "properties": {
+            "hires": {"$ref": "#/$defs/range"},
+            "managers": {"type": "integer", "minimum": 0},
+            "cost": {"$ref": "#/$defs/range"},
+            "saving": {"$ref": "#/$defs/range"}
+          },
+          "dependentRequired": {"hires": ["managers"], "managers": ["hires"]}
+        },
+        "routes": {
+          "description": "Where the finding lands in the deal.",
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"enum": ["price", "before_signing", "before_close", "condition_to_close", "earn_out",
+                             "spa_indemnity", "spa_warranty", "plan_100_days", "legal_dd"]}
+        },
+        "first_100_days": {"type": "boolean", "description": "The fix takes engineers in the first 100 days after close."},
+        "stated": {
+          "description": "What the memo prints for this finding, in millions of the deal currency.",
+          "type": "object", "required": ["rating"], "additionalProperties": false,
+          "properties": {
+            "rating": {"enum": ["Green", "Amber", "Red"]},
+            "one_off": {"$ref": "#/$defs/range"},
+            "run_rate_cost": {"$ref": "#/$defs/range"},
+            "run_rate_saving": {"$ref": "#/$defs/range"}
+          }
+        }
+      }
+    }
+  }
+}

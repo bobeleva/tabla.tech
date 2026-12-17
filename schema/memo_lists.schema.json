@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Lists the memo prints outside the register",
+  "type": "object",
+  "required": ["before_signing", "conditions_to_close", "sellers_covenants_before_close",
+               "spa_specific_indemnities", "engineers_first_100_days"],
+  "additionalProperties": false,
+  "patternProperties": {
+    "^[a-z0-9_]+$": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][0-9]+$"}, "uniqueItems": true}
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Financial inputs and the totals the memo prints",
+  "description": "Figures in millions of the deal currency, taken from management accounts.",
+  "type": "object",
+  "required": ["net_revenue", "contribution", "shared_costs", "group_ebitda", "price_deduction", "normalisation", "stated"],
+  "additionalProperties": false,
+  "$defs": {
+    "range": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+    "lines": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "number", "minimum": 0}}
+  },
+  "properties": {
+    "net_revenue": {
+      "type": "object", "required": ["core", "outside_licence"], "additionalProperties": false,
+      "properties": {"core": {"$ref": "#/$defs/lines"}, "outside_licence": {"$ref": "#/$defs/lines"}}
+    },
+    "contribution": {
+      "type": "object", "required": ["core", "outside_licence"], "additionalProperties": false,
+      "properties": {"core": {"type": "number"}, "outside_licence": {"type": "number"}}
+    },
+    "shared_costs": {"type": "number", "minimum": 0},
+    "group_ebitda": {"type": "number"},
+    "price_deduction": {
+      "description": "The finding whose one-off cost comes off the price, and which end of its range.",
+      "type": "object", "required": ["finding", "case"], "additionalProperties": false,
+      "properties": {"finding": {"type": "string"}, "case": {"enum": ["low", "high"]}}
+    },
+    "normalisation": {
+      "description": "Findings whose run-rate cost the company does not carry today.",
+      "type": "array", "items": {"type": "string"}, "uniqueItems": true
+    },
+    "stated": {
+      "type": "object", "additionalProperties": false,
+      "required": ["net_revenue_total", "core_revenue", "outside_share_percent", "core_ebitda_floor",
+                   "core_normalised", "core_at_close", "one_off_total", "one_off_share_of_group_ebitda_percent",
+                   "one_off_share_of_core_ebitda_percent", "run_rate_cost_total", "run_rate_saving_total",
+                   "contingency", "engineers_first_100_days", "savings_v1_v3_v6", "model_ebitda_effect"],
+      "properties": {
+        "net_revenue_total": {"type": "number"}, "core_revenue": {"type": "number"},
+        "outside_share_percent": {"type": "number"}, "core_ebitda_floor": {"type": "number"},
+        "core_normalised": {"$ref": "#/$defs/range"}, "core_at_close": {"$ref": "#/$defs/range"},
+        "one_off_total": {"$ref": "#/$defs/range"},
+        "one_off_share_of_group_ebitda_percent": {"$ref": "#/$defs/range"},
+        "one_off_share_of_core_ebitda_percent": {"$ref": "#/$defs/range"},
+        "run_rate_cost_total": {"$ref": "#/$defs/range"}, "run_rate_saving_total": {"$ref": "#/$defs/range"},
+        "contingency": {"$ref": "#/$defs/range"}, "engineers_first_100_days": {"$ref": "#/$defs/range"},
+        "savings_v1_v3_v6": {"$ref": "#/$defs/range"}, "model_ebitda_effect": {"type": "number"}
+      }
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Deal parameters",
+  "description": "The rules every figure in the memo is built from.",
+  "type": "object",
+  "required": ["currency", "engineer_month", "manager_year", "contingency", "entry_multiple", "engineers", "rating_matrix"],
+  "additionalProperties": false,
+  "properties": {
+    "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+    "engineer_month": {"type": "number", "exclusiveMinimum": 0, "description": "Loaded cost of one engineer for one month."},
+    "manager_year": {"type": "number", "exclusiveMinimum": 0, "description": "Loaded cost of one manager for one year."},
+    "contingency": {
+      "type": "object", "required": ["rate", "findings"], "additionalProperties": false,
+      "properties": {
+        "rate": {"type": "number", "minimum": 0, "maximum": 1},
+        "findings": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}
+      }
+    },
+    "entry_multiple": {"type": "number", "exclusiveMinimum": 0},
+    "engineers": {"type": "integer", "minimum": 1, "description": "Engineers in the company today."},
+    "rating_matrix": {
+      "description": "severity -> likelihood -> rating",
+      "type": "object", "required": ["Low", "Medium", "High"], "additionalProperties": false,
+      "patternProperties": {
+        "^(Low|Medium|High)$": {
+          "type": "object", "required": ["Low", "Medium", "High"], "additionalProperties": false,
+          "patternProperties": {"^(Low|Medium|High)$": {"enum": ["Green", "Amber", "Red"]}}
+        }
+      }
+    }
+  }
+}

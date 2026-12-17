@@ -72,7 +72,7 @@
   preliminary: {confirmed_by: legal DD}
   cost: {staffing: {engineers: [3, 4], months: [3, 4]}}
   run_rate: {saving: [60000, 90000]}
-  routes: [before_signing, condition_to_close, plan_100_days]
+  routes: [before_signing, condition_to_close, spa_indemnity, plan_100_days]
   first_100_days: true
   stated: {rating: Red, one_off: [0.07, 0.13], run_rate_saving: [0.06, 0.09]}
 - id: F8
@@ -174,7 +174,7 @@
   confidence: High
   cost: {external: [100000, 200000]}   # market estimate
   run_rate: {cost: [20000, 40000]}
-  routes: [before_signing, before_close, plan_100_days]
+  routes: [before_signing, before_close, spa_indemnity, plan_100_days]
   stated: {rating: Amber, one_off: [0.10, 0.20], run_rate_cost: [0.02, 0.04]}
 - id: F18
   area: Own offer on own platform

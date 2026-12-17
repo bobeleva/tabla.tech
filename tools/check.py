@@ -2,20 +2,20 @@
 
     python tools/check.py deals/bletchley
 
-Exit code 0 when every rebuilt value equals the stated one, 1 otherwise.
+The records are first validated against the schemas in schema/. Exit code 0 when the records are
+valid and every rebuilt value equals the stated one, 1 otherwise.
 """
 
+import json
 import sys
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import yaml
+from jsonschema import Draft202012Validator
 
-ROUTES = {
-    "price", "before_signing", "before_close", "condition_to_close", "earn_out",
-    "spa_indemnity", "spa_warranty", "plan_100_days", "legal_dd",
-}
-LEVELS = ("Low", "Medium", "High")
+SCHEMAS = Path(__file__).resolve().parent.parent / "schema"
+FILES = ("parameters", "findings", "financials", "levers", "memo_lists")
 
 
 def millions(eur):
@@ -29,6 +29,52 @@ def r2(value):
 
 def load(deal, name):
     return yaml.safe_load((deal / f"{name}.yaml").read_text(encoding="utf-8"))
+
+
+def ranges(node, path=""):
+    """Every [low, high] pair of numbers in a record, with where it sits."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield from ranges(value, f"{path}.{key}" if path else str(key))
+    elif isinstance(node, list):
+        if len(node) == 2 and all(isinstance(v, (int, float)) for v in node):
+            yield path, node
+        else:
+            for index, value in enumerate(node):
+                where = value.get("id", index) if isinstance(value, dict) else index
+                yield from ranges(value, f"{path}[{where}]")
+
+
+def structure_errors(deal):
+    """What is wrong with the records before any figure is rebuilt."""
+    errors, records = [], {}
+    for name in FILES:
+        records[name] = load(deal, name)
+        schema = json.loads((SCHEMAS / f"{name}.schema.json").read_text(encoding="utf-8"))
+        for error in sorted(Draft202012Validator(schema).iter_errors(records[name]), key=lambda e: list(e.path)):
+            where = "/".join(str(part) for part in error.path)
+            errors.append(f"{name}.yaml {where}: {error.message}")
+    if errors:
+        return errors
+    ids = [f["id"] for f in records["findings"]]
+    errors += [f"findings.yaml: id {fid} appears twice" for fid in sorted({i for i in ids if ids.count(i) > 1})]
+    for name in ("findings", "financials", "levers"):
+        errors += [
+            f"{name}.yaml {where}: low {low} is above high {high}"
+            for where, (low, high) in ranges(records[name]) if low > high
+        ]
+    referenced = {
+        "parameters.yaml contingency": records["parameters"]["contingency"]["findings"],
+        "financials.yaml price_deduction": [records["financials"]["price_deduction"]["finding"]],
+        "financials.yaml normalisation": records["financials"]["normalisation"],
+        **{f"memo_lists.yaml {name}": members for name, members in records["memo_lists"].items()},
+    }
+    for where, members in referenced.items():
+        errors += [f"{where}: {fid} is not in the findings register" for fid in members if fid not in ids]
+    for f in records["findings"]:
+        if f.get("first_100_days") and "staffing" not in f.get("cost", {}):
+            errors.append(f"findings.yaml {f['id']}: first_100_days needs cost.staffing")
+    return errors
 
 
 class Report:
@@ -70,17 +116,20 @@ def run_rate_cost(finding, params):
 
 
 def main(deal):
+    errors = structure_errors(deal)
+    if errors:
+        print(f"{deal.name}: the records do not fit the schema")
+        for line in errors:
+            print("  INVALID  " + line)
+        return 1
     params, findings = load(deal, "parameters"), load(deal, "findings")
     money, levers, lists = load(deal, "financials"), load(deal, "levers"), load(deal, "memo_lists")
-    by_id = {f["id"]: f for f in findings}
     stated = money["stated"]
     report = Report()
 
     one_offs, run_costs, run_savings = {}, {}, {}
     for f in findings:
         fid = f["id"]
-        assert f["severity"] in LEVELS and f["likelihood"] in LEVELS, fid
-        assert set(f["routes"]) <= ROUTES, (fid, set(f["routes"]) - ROUTES)
         report.same(f"{fid} rating", params["rating_matrix"][f["severity"]][f["likelihood"]], f["stated"]["rating"])
         cost = one_off(f, params)
         if cost or "one_off" in f["stated"]:
@@ -122,7 +171,7 @@ def main(deal):
     normalisation = [r2(sum(run_costs[fid][i] for fid in money["normalisation"])) for i in (0, 1)]
     normalised = [r2(floor - normalisation[1]), r2(floor - normalisation[0])]
     report.same("core, normalised", normalised, stated["core_normalised"])
-    deduction = one_offs[money["price_deduction"]["finding"]][1]
+    deduction = one_offs[money["price_deduction"]["finding"]][money["price_deduction"]["case"] == "high"]
     report.same(
         "core at close (floor)",
         [r2(v * params["entry_multiple"] - deduction) for v in normalised],
@@ -161,8 +210,6 @@ def main(deal):
     ):
         rebuilt = sorted(f["id"] for f in findings if route in f["routes"])
         report.same(f"list: {name}", rebuilt, sorted(lists[name]))
-    for fid in sum(lists.values(), []):
-        assert fid in by_id, fid
 
     print(f"{deal.name}: {report.passed} checks pass, {len(report.failed)} differ")
     for line in report.failed:

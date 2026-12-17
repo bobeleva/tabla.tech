@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Value creation levers",
+  "type": "array",
+  "items": {
+    "type": "object", "required": ["id", "name"], "additionalProperties": false,
+    "properties": {
+      "id": {"type": "string", "pattern": "^V[0-9]+$"},
+      "name": {"type": "string", "minLength": 1},
+      "saving": {
+        "description": "[low, high] a year, in millions of the deal currency.",
+        "type": "array", "items": {"type": "number", "minimum": 0}, "minItems": 2, "maxItems": 2
+      }
+    }
+  }
+}
