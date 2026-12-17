@@ -1,0 +1,14 @@
+# Project Bletchley: the parameters every figure in the memo is built from.
+# Rotormachine is a fictional company. Source: red-flag memo v0.9, page 9.
+currency: EUR
+engineer_month: 8000        # loaded cost per engineer, from the payroll export
+manager_year: 125000
+contingency:
+  rate: 0.20
+  findings: [F1, F2, F7]    # where specialist work overruns first
+entry_multiple: 10
+engineers: 120
+rating_matrix:              # severity -> likelihood -> rating
+  High:   {Low: Amber, Medium: Red,   High: Red}
+  Medium: {Low: Green, Medium: Amber, High: Red}
+  Low:    {Low: Green, Medium: Green, High: Amber}

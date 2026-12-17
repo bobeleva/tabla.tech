@@ -1,0 +1,7 @@
+# Value creation levers, EUR million a year where a range is given. Memo page 7.
+- {id: V1, name: Cloud, saving: [0.36, 0.47]}
+- {id: V2, name: Support}
+- {id: V3, name: Reconciliation, saving: [0.06, 0.09]}
+- {id: V4, name: White-label auctions on time}
+- {id: V5, name: Clean licence perimeter}
+- {id: V6, name: Vendors, saving: [0.17, 0.21]}

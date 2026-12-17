@@ -1,0 +1,6 @@
+# Lists the memo prints outside the register. The check rebuilds each from the routes of the findings.
+before_signing: [F7, F5, F17, S2, F3, F18]        # page 1
+conditions_to_close: [F10, F7, F3]                # page 1
+sellers_covenants_before_close: [F2, F16, S1, F17, F8, F11, F10, F15, F6]   # page 1
+spa_specific_indemnities: [F10, F11, F15, F7, F8, F13, F17, F18]            # page 7
+engineers_first_100_days: [F1, F2, F3, F4, F5, F7, F8, F9, F13, F14, F16]   # page 7

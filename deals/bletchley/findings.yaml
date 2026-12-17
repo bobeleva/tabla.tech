@@ -1,0 +1,207 @@
+# Findings register of Project Bletchley, as data. Memo pages 4 to 6.
+# cost.staffing is [engineers low, high] x [months low, high]; cost.external and run_rate are EUR.
+# stated.* is what the memo prints; tools/check.py rebuilds it from the rest.
+# routes: price, before_signing, before_close, condition_to_close, earn_out,
+#         spa_indemnity, spa_warranty, plan_100_days, legal_dd
+- id: F1
+  area: Architecture
+  title: One lot model serves every instrument
+  severity: High
+  likelihood: High
+  confidence: High
+  cost: {staffing: {engineers: [6, 8], months: [6, 9]}}
+  routes: [price, plan_100_days]
+  first_100_days: true
+  stated: {rating: Red, one_off: [0.29, 0.58]}
+- id: F2
+  area: Live core
+  title: Reactions and prices share one channel
+  severity: High
+  likelihood: High
+  confidence: High
+  cost: {staffing: {engineers: [3, 4], months: [3, 4]}}
+  routes: [before_close, plan_100_days]
+  first_100_days: true
+  stated: {rating: Red, one_off: [0.07, 0.13]}
+- id: F3
+  area: Team and key people
+  title: Two engineers hold the auction engine
+  severity: High
+  likelihood: Medium
+  confidence: High
+  cost: {staffing: {engineers: [2, 2], months: [4, 6]}, external: [80000, 120000]}
+  routes: [before_signing, condition_to_close]
+  first_100_days: true
+  stated: {rating: Red, one_off: [0.14, 0.22]}
+- id: F4
+  area: Path to production
+  title: One release a week, one approver
+  severity: Medium
+  likelihood: Medium
+  confidence: High
+  cost: {staffing: {engineers: [2, 3], months: [2, 3]}}
+  run_rate: {hires: [6, 9], managers: 2}
+  routes: [plan_100_days]
+  first_100_days: true
+  stated: {rating: Amber, one_off: [0.03, 0.07], run_rate_cost: [0.63, 0.92]}
+- id: F5
+  area: Quality and data integrity
+  title: The cap-table job is not idempotent
+  severity: Medium
+  likelihood: Medium
+  confidence: High
+  cost: {staffing: {engineers: [2, 3], months: [2, 2]}}
+  routes: [before_signing, spa_warranty, plan_100_days]
+  first_100_days: true
+  stated: {rating: Amber, one_off: [0.03, 0.05]}
+- id: F6
+  area: Technology licences and IP
+  title: Confetti under a personal-use licence
+  severity: Medium
+  likelihood: Medium
+  confidence: High
+  cost: {staffing: {engineers: [1, 1], months: [1, 1]}}
+  routes: [before_close, plan_100_days]
+  stated: {rating: Amber, one_off: [0.01, 0.01]}
+- id: F7
+  area: Client money ledger
+  title: Client money sits on the company's own account
+  severity: High
+  likelihood: Medium
+  confidence: High
+  preliminary: {confirmed_by: legal DD}
+  cost: {staffing: {engineers: [3, 4], months: [3, 4]}}
+  run_rate: {saving: [60000, 90000]}
+  routes: [before_signing, condition_to_close, plan_100_days]
+  first_100_days: true
+  stated: {rating: Red, one_off: [0.07, 0.13], run_rate_saving: [0.06, 0.09]}
+- id: F8
+  area: AI claims and support
+  title: An undisclosed chatbot signs as a former officer
+  severity: Medium
+  likelihood: High
+  confidence: High
+  preliminary: {confirmed_by: legal DD}
+  cost: {staffing: {engineers: [1, 2], months: [1, 2]}}
+  routes: [price, before_close, spa_indemnity, plan_100_days]
+  first_100_days: true
+  stated: {rating: Red, one_off: [0.01, 0.03]}
+- id: F9
+  area: Enterprise readiness
+  title: Broker pilots run on the consumer stack
+  severity: Medium
+  likelihood: Medium
+  confidence: High
+  cost: {staffing: {engineers: [4, 5], months: [5, 6]}}
+  routes: [plan_100_days]
+  first_100_days: true
+  stated: {rating: Amber, one_off: [0.16, 0.24]}
+- id: F10
+  area: Licence perimeter
+  title: Secondaries and token sales sit outside the licence
+  severity: High
+  likelihood: High
+  confidence: High
+  preliminary: {confirmed_by: legal DD}
+  cost: {staffing: {engineers: [3, 4], months: [3, 4]}}
+  routes: [condition_to_close, earn_out, before_close, spa_indemnity]
+  stated: {rating: Red, one_off: [0.07, 0.13]}
+- id: F11
+  area: Investor protection
+  title: Investor protection is off by default
+  severity: High
+  likelihood: High
+  confidence: High
+  preliminary: {confirmed_by: legal DD}
+  cost: {staffing: {engineers: [2, 3], months: [2, 2]}}   # option A; option B is costed in F1
+  routes: [before_close, spa_indemnity]
+  stated: {rating: Red, one_off: [0.03, 0.05]}
+- id: F12
+  area: Leadership
+  title: Four managers for 120 engineers, no compliance function
+  severity: Medium
+  likelihood: Medium
+  confidence: Medium
+  run_rate: {cost: [150000, 250000]}   # one hire, market estimate
+  routes: [plan_100_days]
+  stated: {rating: Amber, run_rate_cost: [0.15, 0.25]}
+- id: F13
+  area: Operational resilience
+  title: The DORA register lists 3 of 47 ICT vendors
+  severity: Medium
+  likelihood: Medium
+  confidence: High
+  preliminary: {confirmed_by: legal DD}
+  cost: {staffing: {engineers: [1, 2], months: [1, 2]}}
+  routes: [plan_100_days, spa_indemnity]
+  first_100_days: true
+  stated: {rating: Amber, one_off: [0.01, 0.03]}
+- id: F14
+  area: Market integrity
+  title: One investor can bid against himself
+  severity: Medium
+  likelihood: Medium
+  confidence: High
+  cost: {staffing: {engineers: [1, 2], months: [1, 2]}}
+  routes: [plan_100_days]
+  first_100_days: true
+  stated: {rating: Amber, one_off: [0.01, 0.03]}
+- id: F15
+  area: Personal data
+  title: Borrower data goes to every bidder
+  severity: Medium
+  likelihood: High
+  confidence: High
+  preliminary: {confirmed_by: legal DD}
+  cost: {staffing: {engineers: [1, 2], months: [2, 2]}}
+  routes: [before_close, spa_indemnity]
+  stated: {rating: Red, one_off: [0.02, 0.03]}
+- id: F16
+  area: Quality and release gates
+  title: Nothing automated exercises a lot's close
+  severity: Medium
+  likelihood: Medium
+  confidence: High
+  cost: {staffing: {engineers: [3, 4], months: [3, 4]}}
+  routes: [before_close, plan_100_days]
+  first_100_days: true
+  stated: {rating: Amber, one_off: [0.07, 0.13]}
+- id: F17
+  area: Recovery and single vendors
+  title: No restore on record, five single vendors
+  severity: High
+  likelihood: Low
+  confidence: High
+  cost: {external: [100000, 200000]}   # market estimate
+  run_rate: {cost: [20000, 40000]}
+  routes: [before_signing, before_close, plan_100_days]
+  stated: {rating: Amber, one_off: [0.10, 0.20], run_rate_cost: [0.02, 0.04]}
+- id: F18
+  area: Own offer on own platform
+  title: The company raised money for itself on its own platform
+  severity: Medium
+  likelihood: Medium
+  confidence: High
+  preliminary: {confirmed_by: legal DD}
+  routes: [legal_dd, spa_indemnity, before_signing]
+  stated: {rating: Amber}
+- id: S1
+  area: Access and secrets
+  title: A deploy key can delete production and its backups
+  severity: High
+  likelihood: Medium
+  confidence: High
+  cost: {staffing: {engineers: [1, 2], months: [1, 1]}}
+  routes: [before_close]
+  stated: {rating: Red, one_off: [0.01, 0.02]}
+- id: S2
+  area: Security testing
+  title: Last penetration test 18 months ago, nine findings open
+  severity: Medium
+  likelihood: Medium
+  confidence: High
+  preliminary: {confirmed_by: hands-on tests before signing}
+  cost: {external: [30000, 50000]}
+  run_rate: {cost: [40000, 80000]}
+  routes: [before_signing, plan_100_days]
+  stated: {rating: Amber, one_off: [0.03, 0.05], run_rate_cost: [0.04, 0.08]}

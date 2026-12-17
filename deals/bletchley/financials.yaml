@@ -1,0 +1,31 @@
+# Figures taken from management accounts, in EUR million. For the financial DD to confirm.
+net_revenue:
+  core:
+    startup_rounds: 13.2
+    ipo_allocations: 6.0
+    distressed_assets: 3.0
+    digital_extras: 2.2
+  outside_licence:
+    late_stage_secondaries: 10.4
+    token_sales: 3.2
+contribution: {core: 18.16, outside_licence: 5.44}
+shared_costs: 16.0
+group_ebitda: 7.60
+price_deduction: {finding: F1, case: high}
+normalisation: [F12, F17, S2]   # run-rate costs the company does not carry today
+stated:                         # what the memo prints; the check rebuilds each from the data
+  net_revenue_total: 38.0
+  core_revenue: 24.4
+  outside_share_percent: 36
+  core_ebitda_floor: 2.16
+  core_normalised: [1.79, 1.95]
+  core_at_close: [17.32, 18.92]
+  one_off_total: [1.25, 2.30]
+  one_off_share_of_group_ebitda_percent: [16, 30]
+  one_off_share_of_core_ebitda_percent: [58, 106]
+  run_rate_cost_total: [0.84, 1.29]
+  run_rate_saving_total: [0.06, 0.09]
+  contingency: [0.09, 0.17]
+  engineers_first_100_days: [28, 39]
+  savings_v1_v3_v6: [0.59, 0.77]
+  model_ebitda_effect: -0.39
