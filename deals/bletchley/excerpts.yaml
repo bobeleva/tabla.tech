@@ -1,0 +1,38 @@
+# Excerpts: a place inside a carrier and what stands there, word for word.
+# at is the address inside the carrier, after the W3C Web Annotation selectors: page, path and lines at a
+# revision (what a SWHID records), a sheet and rows, a query, a time range, a region, or a search
+# (tool, scope, patterns). whole: true addresses the carrier itself.
+# The memo prints none of these; pages, paths, queries, times and texts here are written for the sample,
+# to agree with what the memo states.
+# Where the claims stand in the information memorandum.
+- {id: X1, carrier: C43, source: E43, by: P9,
+   at: {tool: "pdftotext 24.02 and grep -ow", scope: all pages, patterns: ["\\bAI\\b"]}, text: "147 matches"}
+- {id: X2, carrier: C43, source: E43, at: {page: 9}, text: "AI due diligence on every issuer"}
+- {id: X3, carrier: C43, source: E43, at: {page: 10}, text: "AI-written, human-verified KIIS"}
+- {id: X4, carrier: C43, source: E43, at: {page: 12}, text: "An AI autopilot invests for you"}
+- {id: X5, carrier: C43, source: E43, at: {page: 11}, text: "24/7 AI compliance support"}
+- {id: X6, carrier: C43, source: E43, at: {page: 15}, text: "Our AI is fully under control"}
+# What the examiner found.
+- {id: X7, carrier: C25, source: E25, at: {query: "distinct services that call the model, 12 months"},
+   text: "kiis-writer, support-bot, sticker-namer"}
+- {id: X8, carrier: C6, source: E6, at: {path: "05 Compliance/Issuer screening procedure.pdf", page: 1},
+   text: "Every new issuer is checked against news alerts from the screening API and the analyst checklist in Annex A."}
+- {id: X9, carrier: C6, source: E6, at: {path: "05 Compliance/Screening alerts.xlsx", sheet: Alerts, rows: "2"},
+   text: "Rotormachine | press article: licence | escalated"}
+- {id: X10, carrier: C25, source: E25, at: {query: "prompts kiis-writer sends after a draft", rows: "1 of 312"},
+   text: "Check the KIIS above. Are you sure every figure is correct? Answer yes or no."}
+- {id: X11, carrier: C25, source: E25, at: {query: "answers to that prompt", rows: "312 of 312"}, text: "yes"}
+- {id: X12, carrier: C1, source: E1, at: {path: bidding/autopilot.py, lines: "31-32", revision: 7c2d91e},
+   text: "def follow_mode(lot, step):\n    return lot.top_bid + step"}
+- {id: X13, carrier: C1, source: E1, at: {path: bidding/autopilot.py, lines: "12-13", revision: 7c2d91e},
+   text: "def ceiling_bid(lot, cap):\n    return min(lot.top_bid + lot.step, cap)"}
+- {id: X14, carrier: C1, source: E1, by: P9,
+   at: {tool: "ripgrep 14.1", scope: all files at 7c2d91e,
+        patterns: ["import (torch|tensorflow|sklearn|onnx|openai|anthropic)", "/v1/(chat|completions|predict)"]},
+   text: "0 matches"}
+- {id: X15, carrier: C44, source: E23, at: {query: "bids on lot L-2291 by I-0412 that outbid a bid by I-0412"},
+   text: "41 rows"}
+- {id: X16, carrier: C24, source: E24, at: {query: "chatbot replies by hour of day, 12 months"},
+   text: "replies in 24 of 24 hours; fewest at 04:00, 61"}
+- {id: X17, carrier: C25, source: E25, at: {query: "system prompt of support-bot"},
+   text: "Sign every reply with the name and title of the Compliance Officer."}

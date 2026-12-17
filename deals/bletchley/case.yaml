@@ -1,0 +1,16 @@
+# The case: what it is, which set of checks applies, and the date its conclusions speak for.
+# profile: deal (technical due diligence) or dispute (evidence that may go to court).
+# sample: true for a fictional case without files; the check then skips hashes and says so.
+# public: true when the folder sits in a public repository; closed carriers may then hold no file here.
+# zone: the zone a date without a time of day is read in.
+# concluded_at: the date of the conclusions; nothing they rest on may come later.
+id: bletchley
+title: Project Bletchley
+target: Rotormachine
+profile: deal
+sample: true
+public: true
+examiner: P9
+zone: "+01:00"
+concluded_at: "2026-12"
+report: "Red-flag memo v0.9, rotormachine.com, as reviewed, December 2026"

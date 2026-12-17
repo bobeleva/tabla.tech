@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Shared definitions",
+  "$defs": {
+    "time": {
+      "description": "A time as precise as it is known: a year, a month, a day, or a time of day with its zone (2026, 2026-11, 2026-11-06, 2026-11-06T11:20+01:00).",
+      "type": "string",
+      "pattern": "^[0-9]{4}(-[0-9]{2}(-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2})?(Z|[+-][0-9]{2}:[0-9]{2}))?)?)?$"
+    },
+    "actor": {"type": "string", "pattern": "^P[0-9]+$"},
+    "carrier": {"type": "string", "pattern": "^C[0-9]+$"},
+    "source": {"type": "string", "pattern": "^E[0-9]+$"},
+    "act": {"type": "string", "pattern": "^T[0-9]+$"},
+    "excerpt": {"type": "string", "pattern": "^X[0-9]+$"},
+    "claim": {"type": "string", "pattern": "^K[0-9]+$"},
+    "finding": {"type": "string", "pattern": "^[A-JL-Z][0-9]+$", "description": "Any finding id the memo prints; K is kept for claims."},
+    "text": {"type": "string", "minLength": 1},
+    "tool": {"type": "string", "minLength": 1, "description": "A tool and its version, e.g. \"ripgrep 14.1\"."},
+    "unknowns": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1},
+                 "description": "What is not known about the record, named rather than left blank."},
+    "disposition": {
+      "description": "What may be done with what a use shows (FPF A.10 reliance disposition).",
+      "enum": ["pass", "degrade", "abstain", "reopen", "evidence-needed", "assurance-needed", "blocked-current-use"]
+    },
+    "address": {
+      "description": "Where inside a carrier, after the W3C Web Annotation selectors. A search is tool, scope and patterns or a query.",
+      "type": "object", "minProperties": 1, "additionalProperties": false,
+      "properties": {
+        "whole": {"const": true, "description": "The carrier itself."},
+        "page": {"oneOf": [{"type": "integer", "minimum": 1}, {"type": "string", "pattern": "^[0-9]+(-[0-9]+)?$"}]},
+        "path": {"type": "string", "minLength": 1},
+        "lines": {"oneOf": [{"type": "integer", "minimum": 1}, {"type": "string", "pattern": "^[0-9]+(-[0-9]+)?$"}]},
+        "revision": {"type": "string", "minLength": 1},
+        "sheet": {"type": "string", "minLength": 1},
+        "rows": {"type": "string", "minLength": 1},
+        "cell": {"type": "string", "minLength": 1},
+        "query": {"type": "string", "minLength": 1},
+        "tool": {"$ref": "#/$defs/tool"},
+        "scope": {"type": "string", "minLength": 1},
+        "patterns": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "time": {"type": "string", "pattern": "^[0-9:.]+(,[0-9:.]+)?$", "description": "Media time range, as in a W3C media fragment t=start,end."},
+        "xywh": {"type": "string", "pattern": "^[0-9]+,[0-9]+,[0-9]+,[0-9]+$", "description": "Image region, as in IIIF and W3C media fragments."},
+        "message_id": {"type": "string", "minLength": 1},
+        "quote": {"type": "string", "minLength": 1},
+        "prefix": {"type": "string"},
+        "suffix": {"type": "string"}
+      },
+      "dependentRequired": {"patterns": ["tool", "scope"], "lines": ["path"]}
+    }
+  }
+}

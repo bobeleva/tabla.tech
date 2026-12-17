@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Case",
+  "description": "What the case is, which set of checks applies to it, and the date its conclusions speak for.",
+  "type": "object",
+  "required": ["id", "title", "profile", "sample", "public", "examiner"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+    "title": {"type": "string", "minLength": 1},
+    "target": {"type": "string", "minLength": 1},
+    "profile": {"enum": ["deal", "dispute"], "description": "deal: technical due diligence. dispute: evidence that may go to court; stricter checks."},
+    "sample": {"type": "boolean", "description": "A fictional case without files: hashes are not checked, and the check says so."},
+    "public": {"type": "boolean", "description": "The folder sits in a public repository."},
+    "examiner": {"$ref": "common.schema.json#/$defs/actor"},
+    "zone": {"type": "string", "pattern": "^(Z|[+-][0-9]{2}:[0-9]{2})$", "description": "The zone a date without a time of day is read in. Without it a date may be in any zone, and two dates a day apart do not conflict."},
+    "concluded_at": {"$ref": "common.schema.json#/$defs/time", "description": "The date of the conclusions; nothing they rest on may come later."},
+    "live_snapshot_max_age_days": {"type": "integer", "minimum": 0, "description": "How old a snapshot of a live system may be for a conclusion about its current state; default 30."},
+    "report": {"type": "string", "minLength": 1},
+    "timestamp": {
+      "description": "An RFC 3161 time-stamp token over the case's BagIt manifest. Required in a dispute.",
+      "type": "object", "required": ["manifest", "token"], "additionalProperties": false,
+      "properties": {
+        "manifest": {"type": "string", "minLength": 1},
+        "token": {"type": "string", "minLength": 1},
+        "ca": {"type": "string", "minLength": 1, "description": "The time-stamping authority's certificate chain, to verify the token against."}
+      }
+    }
+  },
+  "if": {"properties": {"profile": {"const": "dispute"}}},
+  "then": {"required": ["timestamp"], "properties": {"sample": {"const": false}, "public": {"const": false}}}
+}

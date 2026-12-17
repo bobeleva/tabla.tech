@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Excerpts",
+  "description": "A place inside a carrier and what stands there, word for word or transcribed.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["id", "carrier", "source", "at", "text"],
+    "additionalProperties": false,
+    "properties": {
+      "id": {"$ref": "common.schema.json#/$defs/excerpt"},
+      "carrier": {"$ref": "common.schema.json#/$defs/carrier"},
+      "source": {"$ref": "common.schema.json#/$defs/source"},
+      "at": {"$ref": "common.schema.json#/$defs/address"},
+      "text": {"type": "string", "minLength": 1},
+      "by": {"$ref": "common.schema.json#/$defs/actor", "description": "Who ran the search or the query."},
+      "translation": {"type": "object", "required": ["text", "by"], "additionalProperties": false,
+                      "properties": {"text": {"type": "string", "minLength": 1}, "by": {"$ref": "common.schema.json#/$defs/actor"},
+                                     "language": {"type": "string", "minLength": 2}}},
+      "transcribed_by": {"$ref": "common.schema.json#/$defs/actor"}
+    }
+  }
+}

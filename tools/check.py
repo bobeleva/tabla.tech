@@ -1,9 +1,10 @@
-"""Rebuild the figures and lists a memo derives from its records, trace the sources it prints, and compare.
+"""Check a case: its records against the schemas, its evidence against the rules of its set, and, for a
+deal with a memo, every figure and list the memo derives rebuilt from the records and compared.
 
     python tools/check.py deals/bletchley
 
-The records are first validated against the schemas in schema/. Exit code 0 when the records are
-valid and every rebuilt value equals the stated one, 1 otherwise.
+Exit code 0 when the records are valid, no hard check fails and every rebuilt value equals the stated
+one; 1 otherwise. Notes never fail the run.
 """
 
 import json
@@ -15,9 +16,21 @@ import yaml
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
+import evidence as ev
+
 SCHEMAS = Path(__file__).resolve().parent.parent / "schema"
-FILES = ("parameters", "findings", "financials", "levers", "memo_lists", "evidence")
-OPTIONAL = ("options", "claims", "questions")
+CASE = ("case", "evidence")
+RECORDS = ("acts", "excerpts", "claims", "uses", "findings")
+MEMO = ("parameters", "financials", "levers", "memo_lists")
+MEMO_OPTIONAL = ("options", "questions")
+
+
+def present(deal):
+    """The files of a case, in the order they are checked: the case, its records, and a memo's own files."""
+    names = list(CASE) + [n for n in RECORDS if (deal / f"{n}.yaml").exists()]
+    if (deal / "parameters.yaml").exists():
+        names += list(MEMO) + [n for n in MEMO_OPTIONAL if (deal / f"{n}.yaml").exists()]
+    return names
 
 
 def millions(eur):
@@ -53,29 +66,42 @@ def printed_terms(sources):
 
 
 def resolve(term, evidence):
-    """The evidence items a printed source stands for; None when the words are vague or point inside the memo."""
+    """The sources a printed source stands for; None when the words are vague or point inside the memo."""
     if term in evidence.get("vague", []) or term in evidence.get("references", []):
         return None
-    return [item["id"] for item in evidence["items"] if term in item["printed_as"]]
+    return [source["id"] for source in evidence["sources"] if term in source["printed_as"]]
 
 
 def structure_errors(deal):
-    """What is wrong with the records before any figure is rebuilt."""
+    """What is wrong with the records before any figure is rebuilt or any evidence checked."""
     errors, records = [], {}
     schemas = {
         path.name: json.loads(path.read_text(encoding="utf-8")) for path in sorted(SCHEMAS.glob("*.schema.json"))
     }
     registry = Registry().with_resources((name, Resource.from_contents(schema)) for name, schema in schemas.items())
-    for name in FILES + tuple(n for n in OPTIONAL if (deal / f"{n}.yaml").exists()):
+    for name in present(deal):
+        if not (deal / f"{name}.yaml").exists():
+            errors.append(f"{name}.yaml is missing")
+            continue
         records[name] = load(deal, name)
         validator = Draft202012Validator(schemas[f"{name}.schema.json"], registry=registry)
         for error in sorted(validator.iter_errors(records[name]), key=lambda e: list(e.path)):
             where = "/".join(str(part) for part in error.path)
             errors.append(f"{name}.yaml {where}: {error.message}")
     if errors:
-        return errors
-    ids = [f["id"] for f in records["findings"]]
+        return errors, records
+    findings = records.get("findings", [])
+    ids = [f["id"] for f in findings]
     errors += [f"findings.yaml: id {fid} appears twice" for fid in sorted({i for i in ids if ids.count(i) > 1})]
+    evidence = records["evidence"]
+    source_ids = [s["id"] for s in evidence["sources"]]
+    for f in findings:
+        errors += [f"findings.yaml {f['id']}: source {e} is not in evidence.yaml" for e in f["evidence"] if e not in source_ids]
+        for term in printed_terms(f["stated"].get("sources", [])):
+            if resolve(term, evidence) == []:
+                errors.append(f"findings.yaml {f['id']}: the memo prints the source {term!r}, and no source is printed so")
+    if "parameters" not in records:
+        return errors, records
     for name in ("findings", "financials", "levers", "options"):
         errors += [
             f"{name}.yaml {where}: low {low} is above high {high}"
@@ -87,37 +113,11 @@ def structure_errors(deal):
         "financials.yaml normalisation": records["financials"]["normalisation"],
         **{f"memo_lists.yaml {name}": members for name, members in records["memo_lists"].items()},
         "options.yaml": [entry["finding"] for entry in records.get("options", [])],
-        **{f"claims.yaml {c['claim']!r}": c["findings"] for c in records.get("claims", [])},
         **{f"questions.yaml {q['n']}": q.get("findings", []) for q in records.get("questions", [])},
     }
     for where, members in referenced.items():
         errors += [f"{where}: {fid} is not in the findings register" for fid in members if fid not in ids]
-    evidence = records["evidence"]
-    request_ids = [r["id"] for r in evidence["requests"]]
-    item_ids = [i["id"] for i in evidence["items"]]
-    for kind, seen in (("request", request_ids), ("evidence item", item_ids)):
-        errors += [f"evidence.yaml: {kind} {x} appears twice" for x in sorted({x for x in seen if seen.count(x) > 1})]
-    for item in evidence["items"]:
-        if "request" in item and item["request"] not in request_ids:
-            errors.append(f"evidence.yaml {item['id']}: request {item['request']} is not in the requests")
-    for f in records["findings"]:
-        errors += [f"findings.yaml {f['id']}: evidence {e} is not in evidence.yaml" for e in f["evidence"] if e not in item_ids]
-        for term in printed_terms(f["stated"].get("sources", [])):
-            if resolve(term, evidence) == []:
-                errors.append(f"findings.yaml {f['id']}: the memo prints the source {term!r}, and no evidence item is printed so")
-    by_id = {f["id"]: f for f in records["findings"]}
-    for c in records.get("claims", []):
-        cited = [c["source"]] + c.get("evidence", []) + c.get("counter_evidence", [])
-        errors += [f"claims.yaml {c['claim']!r}: {e} is not in evidence.yaml" for e in cited if e not in item_ids]
-        if not c["findings"]:
-            continue
-        backing = {e for fid in c["findings"] if fid in by_id for e in by_id[fid]["evidence"]}
-        vague = any(term in evidence.get("vague", []) for fid in c["findings"] if fid in by_id
-                    for term in printed_terms(by_id[fid]["stated"].get("sources", [])))
-        for e in c.get("evidence", []) + c.get("counter_evidence", []):
-            if e not in backing and not vague:
-                errors.append(f"claims.yaml {c['claim']!r}: {e} is not in the evidence of {', '.join(c['findings'])}")
-    for f in records["findings"]:
+    for f in findings:
         if f.get("first_100_days") and "staffing" not in f.get("cost", {}):
             errors.append(f"findings.yaml {f['id']}: first_100_days needs cost.staffing")
     for entry in records.get("options", []):
@@ -127,7 +127,7 @@ def structure_errors(deal):
     numbers = [q["n"] for q in records.get("questions", [])]
     if numbers != list(range(1, len(numbers) + 1)):
         errors.append("questions.yaml: the questions are not numbered 1, 2, 3, ... in order")
-    return errors
+    return errors, records
 
 
 class Report:
@@ -169,16 +169,39 @@ def run_rate_cost(finding, params):
 
 
 def main(deal):
-    errors = structure_errors(deal)
+    errors, records = structure_errors(deal)
     if errors:
         print(f"{deal.name}: the records do not fit the schema")
         for line in errors:
             print("  INVALID  " + line)
         return 1
-    params, findings = load(deal, "parameters"), load(deal, "findings")
-    money, levers, lists = load(deal, "financials"), load(deal, "levers"), load(deal, "memo_lists")
-    stated = money["stated"]
+    case = ev.Case(deal, records["case"], records["evidence"], records.get("acts"), records.get("excerpts"),
+                   records.get("claims"), records.get("uses"), records.get("findings"))
+    hard_errors, notes = ev.check(case)
     report = Report()
+    if "parameters" in records:
+        notes += rebuild(deal, records, case, report)
+    else:
+        for kid, claim in case.claims.items():
+            if "status" in claim and claim["kind"] != "count":
+                report.same(f"claim {kid} status", ev.status(case.uses_of(kid)), claim["status"])
+
+    print(f"{deal.name} ({case.case['profile']}): {report.passed} checks pass, {len(report.failed)} differ, "
+          f"{len(hard_errors)} hard checks fail")
+    for line in hard_errors:
+        print("  INVALID  " + line)
+    for line in report.failed:
+        print("  DIFFERS  " + line)
+    for line in notes:
+        print("  NOTE     " + line)
+    return 1 if report.failed or hard_errors else 0
+
+
+def rebuild(deal, records, case, report):
+    """Rebuild every figure and list the memo derives, into report; return the notes for the memo."""
+    params, findings = records["parameters"], records["findings"]
+    money, levers, lists = records["financials"], records["levers"], records["memo_lists"]
+    stated = money["stated"]
 
     one_offs, run_costs, run_savings = {}, {}, {}
     for f in findings:
@@ -265,8 +288,8 @@ def main(deal):
         report.same(f"list: {name}", rebuilt, sorted(lists[name]))
 
     # Options: each one costed by the same rule, the recommended one being what the finding costs.
-    if (deal / "options.yaml").exists():
-        for entry in load(deal, "options"):
+    if "options" in records:
+        for entry in records["options"]:
             fid = entry["finding"]
             for option in entry["options"]:
                 rebuilt = [millions(v) for v in one_off(option, params)]
@@ -275,7 +298,7 @@ def main(deal):
                     report.same(f"{fid} costs what its recommended option {option['id']} costs", rebuilt, one_offs[fid])
 
     # Evidence: what each finding rests on, rebuilt from the sources the memo prints for it.
-    evidence = load(deal, "evidence")
+    evidence = records["evidence"]
     notes, cited = [], {}
     for f in findings:
         terms = printed_terms(f["stated"].get("sources", []))
@@ -283,7 +306,7 @@ def main(deal):
         report.same(f"{f['id']} evidence: the records against the sources printed", sorted(f["evidence"]), resolved)
         for e in f["evidence"]:
             cited.setdefault(e, []).append(f["id"])
-        notes += [f"{f['id']} prints {term!r} as a source, which names no single item" for term in terms
+        notes += [f"{f['id']} prints {term!r} as a source, which names no single source" for term in terms
                   if term in evidence.get("vague", [])]
     report.same(
         "list: second channel",
@@ -292,38 +315,40 @@ def main(deal):
     )
     report.same(
         "list: preliminary, for the legal DD",
-        sorted(f["id"] for f in findings if f.get("preliminary", {}).get("confirmed_by") == "legal DD"),
+        sorted(f["id"] for f in findings if f.get("reliance", {}).get("awaiting") == "legal DD"),
         sorted(lists["preliminary_for_legal_dd"]),
     )
-    # Claims: the status follows from the evidence, as an observed claim needs evidence and a contradicted one
-    # counter-evidence.
-    by_id = {f["id"]: f for f in findings}
-    names = {i["id"]: i["name"] for i in evidence["items"]}
-    claims = load(deal, "claims") if (deal / "claims.yaml").exists() else []
-    for c in claims:
-        for e in [c["source"]] + c.get("evidence", []) + c.get("counter_evidence", []):
-            cited.setdefault(e, []).append("a claim")
-        if "status" in c:
-            rebuilt = ("contradicted" if c.get("counter_evidence")
-                       else "observed" if c.get("evidence") else "not_verified")
-            report.same(f"claim {c['claim']!r} status", rebuilt, c["status"])
-        backing = {e for fid in c["findings"] for e in by_id[fid]["evidence"]}
-        for e in c.get("evidence", []) + c.get("counter_evidence", []):
-            if c["findings"] and e not in backing:
-                notes.append(f"claim {c['claim']!r} reads the 'logs' of {', '.join(c['findings'])} as {e} {names[e]}")
-    for item in evidence["items"]:
-        users = ", ".join(sorted(set(cited.get(item["id"], [])))) or "no finding"
-        if "gap" in item:
-            notes.append(f"{item['id']} {item['name']}, cited by {users}, is in no request: {item['gap']}")
-        elif item["id"] not in cited and "note" not in item:
-            notes.append(f"{item['id']} {item['name']} was received and no finding names it")
 
-    print(f"{deal.name}: {report.passed} checks pass, {len(report.failed)} differ")
-    for line in report.failed:
-        print("  DIFFERS  " + line)
-    for line in notes:
-        print("  NOTE     " + line)
-    return 1 if report.failed else 0
+    # Claims: the status follows from the uses aimed at each claim. A claim should rest on what its findings
+    # name; where it does not, the memo's next version has a source to add.
+    by_id = {f["id"]: f for f in findings}
+    for kid, claim in case.claims.items():
+        cited.setdefault(case.excerpts[claim["excerpt"]]["source"], []).append(kid)
+        uses = case.uses_of(kid)
+        if "status" in claim and claim["kind"] != "count":
+            report.same(f"claim {kid} status", ev.status(uses), claim["status"])
+        named = {e for fid in claim["findings"] for e in by_id[fid]["evidence"]}
+        vague = [fid for fid in claim["findings"] if any(term in evidence.get("vague", [])
+                 for term in printed_terms(by_id[fid]["stated"].get("sources", [])))]
+        for source in sorted({case.excerpts[u["excerpt"]]["source"] for u in uses
+                              if u["polarity"] in ("supports", "refutes")}):
+            cited.setdefault(source, []).append(kid)
+            if not claim["findings"] or source in named:
+                continue
+            name = case.sources[source]["name"]
+            if vague:
+                notes.append(f"{kid} rests on {source} {name}, which {', '.join(vague)} prints only as 'logs'")
+            else:
+                notes.append(f"{kid} rests on {source} {name}, and {', '.join(claim['findings'])} does not name it")
+    for use in case.uses.values():
+        cited.setdefault(case.excerpts[use["excerpt"]]["source"], []).append(use["target"])
+    for source in evidence["sources"]:
+        users = ", ".join(sorted(set(cited.get(source["id"], [])))) or "no finding"
+        if "gap" in source:
+            notes.append(f"{source['id']} {source['name']}, cited by {users}, is in no request: {source['gap']}")
+        elif source["id"] not in cited and "note" not in source:
+            notes.append(f"{source['id']} {source['name']} was received and no finding names it")
+    return notes
 
 
 if __name__ == "__main__":

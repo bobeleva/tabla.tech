@@ -1,0 +1,524 @@
+"""Checks on the evidence records of a case, after docs/evidence-model.md.
+
+Hard checks fail the run: without them a reference to evidence cannot be reopened or disputed. Soft
+checks are notes: missing information leaves a question open and proves nothing by itself. A case runs
+under one of two sets over the same records: deal, or dispute, which adds the rules a court asks of
+exhibits.
+"""
+
+import hashlib
+import re
+import shutil
+import subprocess
+from calendar import monthrange
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+CLOSED = {"confidential", "privileged", "personal"}
+COUNTING = {"pass", "degrade"}
+HASHED = {"file", "folder", "record"}
+PARTIES = {"seller", "claimant", "respondent"}
+SEARCH_RESULT = re.compile(r"^0 (matches|rows|results|hits)\b")
+TIME = re.compile(r"^(\d{4})(?:-(\d{2})(?:-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:\d{2}))?)?)?$")
+
+
+# Times. A time is as precise as it is written; two times conflict only when one is wholly before the other.
+
+def zone_of(text):
+    offset = timedelta(0) if text == "Z" else timedelta(hours=int(text[1:3]), minutes=int(text[4:6]))
+    return timezone(-offset if text.startswith("-") else offset)
+
+
+ZONE = {"case": None}
+
+
+def span(value):
+    """The interval [start, end) a written time covers, in UTC. A date is read in the case's zone; when the
+    case names none, it may be in any zone."""
+    year, month, day, hour, minute, second, zone = TIME.match(value).groups()
+    if hour is not None:
+        tz = zone_of(zone)
+        start = datetime(int(year), int(month), int(day), int(hour), int(minute), int(second or 0), tzinfo=tz)
+        return start, start + timedelta(seconds=1 if second else 60)
+    year = int(year)
+    if day is not None:
+        start = datetime(year, int(month), int(day))
+        end = start + timedelta(days=1)
+    elif month is not None:
+        start = datetime(year, int(month), 1)
+        end = start + timedelta(days=monthrange(year, int(month))[1])
+    else:
+        start, end = datetime(year, 1, 1), datetime(year + 1, 1, 1)
+    if ZONE["case"]:
+        tz = zone_of(ZONE["case"])
+        return start.replace(tzinfo=tz), end.replace(tzinfo=tz)
+    return start.replace(tzinfo=timezone.utc) - timedelta(hours=14), end.replace(tzinfo=timezone.utc) + timedelta(hours=12)
+
+
+def before(a, b):
+    """a is wholly before b."""
+    return span(a)[1] <= span(b)[0]
+
+
+# Hashes.
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def folder_manifest(path):
+    """A BagIt-style manifest of a folder: one line per file, its sha256 and its path, sorted by path."""
+    lines = [f"{sha256_file(p)}  {p.relative_to(path).as_posix()}" for p in sorted(path.rglob("*")) if p.is_file()]
+    return "".join(line + "\n" for line in lines)
+
+
+def sha256_of(path):
+    path = Path(path)
+    return hashlib.sha256(folder_manifest(path).encode()).hexdigest() if path.is_dir() else sha256_file(path)
+
+
+# Records.
+
+def by_id(records):
+    return {r["id"]: r for r in records or []}
+
+
+class Case:
+    def __init__(self, folder, case, evidence, acts=(), excerpts=(), claims=(), uses=(), findings=()):
+        self.folder, self.case = Path(folder), case
+        self.evidence = evidence
+        self.actors = by_id(evidence["actors"])
+        self.carriers = by_id(evidence["carriers"])
+        self.sources = by_id(evidence["sources"])
+        self.requests = by_id(evidence.get("requests"))
+        self.events = list(evidence.get("events", []))
+        self.acts, self.excerpts = by_id(acts), by_id(excerpts)
+        self.claims, self.uses, self.findings = by_id(claims), by_id(uses), by_id(findings)
+        self.dispute = case["profile"] == "dispute"
+        ZONE["case"] = case.get("zone")
+
+    def received(self, carrier_id):
+        return self.carriers[carrier_id]["obtained"].get("at")
+
+    def uses_of(self, target):
+        return [u for u in self.uses.values() if u["target"] == target]
+
+    def moves_price(self, target):
+        """A use bears on the price when its target is a priced finding, or a claim of one."""
+        finding_ids = self.claims[target]["findings"] if target in self.claims else [target]
+        return any("price" in self.findings.get(f, {}).get("routes", []) for f in finding_ids)
+
+    def path(self, carrier):
+        return self.folder / "data" / carrier["path"] if "path" in carrier else None
+
+
+def status(uses):
+    """A claim's status from the uses aimed at it that may count (pass or degrade).
+
+    Supports and refutes are first told apart by scope. Within one scope, both make the claim disputed;
+    otherwise a refuted scope contradicts it, a supported one observes it, and none leaves it not verified.
+    """
+    scopes = {}
+    for u in uses:
+        if u["polarity"] in ("supports", "refutes") and u.get("disposition") in COUNTING:
+            scopes.setdefault(u.get("scope", ""), set()).add(u["polarity"])
+    if any(len(polarities) == 2 for polarities in scopes.values()):
+        return "disputed"
+    if any("refutes" in polarities for polarities in scopes.values()):
+        return "contradicted"
+    if scopes:
+        return "observed"
+    return "not_verified"
+
+
+def references(c):
+    """Every id a record names must exist, and ids are unique within their kind."""
+    errors = []
+    kinds = {
+        "actor": c.evidence["actors"], "carrier": c.evidence["carriers"], "source": c.evidence["sources"],
+        "request": c.evidence.get("requests", []), "event": c.events, "act": list(c.acts.values()),
+        "excerpt": list(c.excerpts.values()), "claim": list(c.claims.values()), "use": list(c.uses.values()),
+    }
+    for kind, records in kinds.items():
+        seen = [r["id"] for r in records]
+        errors += [f"{kind} {x} appears twice" for x in sorted({x for x in seen if seen.count(x) > 1})]
+
+    def need(where, value, table, kind):
+        if value is not None and value not in table:
+            errors.append(f"{where}: {kind} {value} does not exist")
+
+    need("case examiner", c.case["examiner"], c.actors, "actor")
+    for cid, carrier in c.carriers.items():
+        obtained = carrier["obtained"]
+        need(f"{cid} obtained from", obtained["from"], c.actors, "actor")
+        need(f"{cid} obtained by", obtained["by"], c.actors, "actor")
+        for key in ("made_by", "held_by"):
+            need(f"{cid} {key}", carrier.get(key), c.actors, "actor")
+        need(f"{cid} part_of", carrier.get("part_of"), c.carriers, "carrier")
+        derived = carrier.get("derived_from", {})
+        need(f"{cid} derived_from", derived.get("carrier"), c.carriers, "carrier")
+        need(f"{cid} derived_from", derived.get("act"), c.acts, "act")
+        for key in ("exported_by", "by"):
+            need(f"{cid} derived_from {key}", derived.get(key), c.actors, "actor")
+        if derived.get("carrier") == cid:
+            errors.append(f"{cid} is derived from itself")
+    for sid, source in c.sources.items():
+        need(f"{sid}", source.get("request"), c.requests, "request")
+        for carrier in source["carried_by"]:
+            need(f"{sid} carried_by", carrier, c.carriers, "carrier")
+    for tid, act in c.acts.items():
+        for key in ("performer", "requested_by"):
+            need(f"{tid} {key}", act.get(key), c.actors, "actor")
+        for actor in act.get("with", []):
+            need(f"{tid} with", actor, c.actors, "actor")
+        need(f"{tid} recorded_in", act["recorded_in"], c.carriers, "carrier")
+        if "tests" in act and act["tests"] not in c.claims and act["tests"] not in c.findings:
+            errors.append(f"{tid} tests {act['tests']}, which is neither a claim nor a finding")
+        for xid in act.get("result", []):
+            need(f"{tid} result", xid, c.excerpts, "excerpt")
+        if set(act.get("rivals", {})) != set(act.get("predicts", {})):
+            errors.append(f"{tid}: rivals and predicts name different rivals")
+    for xid, excerpt in c.excerpts.items():
+        need(f"{xid}", excerpt["carrier"], c.carriers, "carrier")
+        need(f"{xid}", excerpt["source"], c.sources, "source")
+        for key in ("by", "transcribed_by"):
+            need(f"{xid} {key}", excerpt.get(key), c.actors, "actor")
+        if excerpt["carrier"] in c.carriers and excerpt["source"] in c.sources:
+            carried = set(c.sources[excerpt["source"]]["carried_by"])
+            chain, carrier = [], excerpt["carrier"]
+            while carrier and carrier not in chain:
+                chain.append(carrier)
+                carrier = c.carriers.get(carrier, {}).get("part_of")
+            if not carried & set(chain):
+                errors.append(f"{xid}: {excerpt['source']} is not carried by {excerpt['carrier']}")
+    for kid, claim in c.claims.items():
+        need(f"{kid}", claim["act"], c.acts, "act")
+        need(f"{kid}", claim["excerpt"], c.excerpts, "excerpt")
+        for fid in claim["findings"]:
+            need(f"{kid} findings", fid, c.findings, "finding")
+    for uid, use in c.uses.items():
+        need(f"{uid}", use["excerpt"], c.excerpts, "excerpt")
+        if use["target"] not in c.claims and use["target"] not in c.findings:
+            errors.append(f"{uid}: target {use['target']} is neither a claim nor a finding")
+        for key in ("by", "drafted_by"):
+            need(f"{uid} {key}", use.get(key), c.actors, "actor")
+    for fid, finding in c.findings.items():
+        for key in ("author", "drafted_by"):
+            need(f"{fid} {key}", finding.get(key), c.actors, "actor")
+    for event in c.events:
+        need(f"{event['id']}", event["carrier"], c.carriers, "carrier")
+        for key in ("by", "to"):
+            need(f"{event['id']} {key}", event.get(key), c.actors, "actor")
+    return errors
+
+
+def hard(c):
+    """Hard checks 1-9 of docs/evidence-model.md, for both sets."""
+    errors, notes = [], []
+
+    # 1. An excerpt has an address and its text (the schema); the whole carrier only when the use is about it.
+    for uid, use in c.uses.items():
+        excerpt = c.excerpts[use["excerpt"]]
+        if excerpt["at"].get("whole") and not use.get("about_carrier"):
+            errors.append(f"H1 {uid}: {excerpt['id']} addresses the whole of {excerpt['carrier']}, and the use is not about the carrier")
+
+    # 2. Polarity and what exactly the use shows: the schema. A claim or a priced finding needs a disposition.
+    for uid, use in c.uses.items():
+        to_claim = use["target"] in c.claims and use["polarity"] in ("supports", "refutes")
+        to_priced = use["target"] in c.findings and c.moves_price(use["target"])
+        if (to_claim or to_priced) and "disposition" not in use:
+            what = "supports or refutes a claim" if to_claim else "bears on a finding that goes into the price"
+            errors.append(f"H6 {uid} {what} and has no disposition")
+
+    # 3. Every file has its sha256, and a file kept in the case hashes to it.
+    unhashed = [cid for cid, carrier in c.carriers.items() if carrier["kind"] in HASHED and not carrier.get("sha256")]
+    if c.case["sample"]:
+        if unhashed:
+            notes.append(f"sample: {len(unhashed)} carriers have no sha256, so hashes are not checked")
+    else:
+        errors += [f"H3 {cid} {c.carriers[cid]['name']} has no sha256" for cid in unhashed]
+    for cid, carrier in c.carriers.items():
+        path = c.path(carrier)
+        if path is None:
+            continue
+        if not path.exists():
+            errors.append(f"H3 {cid}: {carrier['path']} is not in the case")
+        elif carrier.get("sha256") and sha256_of(path) != carrier["sha256"]:
+            errors.append(f"H3 {cid}: {carrier['path']} no longer hashes to its sha256")
+
+    # 4. A derived carrier names what it was made from (the schema); a record a person made names its maker.
+    for cid, carrier in c.carriers.items():
+        if carrier["kind"] == "record" and carrier["origin"] == "derived" and "made_by" not in carrier:
+            errors.append(f"H4 {cid}: a record made from something else names who made it")
+
+    # 5. Known times do not contradict each other.
+    for cid, carrier in c.carriers.items():
+        obtained = carrier["obtained"]
+        if "at" not in obtained and "at" not in obtained.get("unknowns", []):
+            errors.append(f"H5 {cid}: when it was obtained is neither given nor named as unknown")
+        derived = carrier.get("derived_from", {})
+        made = derived.get("at") or obtained.get("at")
+        source_time = c.received(derived["carrier"]) if derived.get("carrier") in c.carriers else None
+        if made and source_time and before(made, source_time):
+            errors.append(f"H5 {cid} is dated {made}, before {derived['carrier']} it was made from ({source_time})")
+        act = c.acts.get(derived.get("act"))
+        if made and act and act.get("at") and before(made, act["at"]):
+            errors.append(f"H5 {cid} is dated {made}, before the act {act['id']} it records ({act['at']})")
+    for tid, act in c.acts.items():
+        recorded = c.received(act["recorded_in"]) if act["recorded_in"] in c.carriers else None
+        if act.get("at") and recorded and before(recorded, act["at"]):
+            errors.append(f"H5 {tid} is dated {act['at']}, after {act['recorded_in']} that records it ({recorded})")
+        if "rivals_declared_at" in act and act.get("at"):
+            if before(act["at"], act["rivals_declared_at"]):
+                errors.append(f"H5 {tid}: the rivals were declared at {act['rivals_declared_at']}, after the probe ({act['at']})")
+            elif not before(act["rivals_declared_at"], act["at"]):
+                notes.append(f"{tid}: at this precision it cannot be told whether the rivals were declared before the probe")
+        for xid in act.get("result", []):
+            for use in c.uses.values():
+                if use["excerpt"] == xid and act.get("at") and before(use["at"], act["at"]):
+                    errors.append(f"H5 {use['id']} is dated {use['at']}, before the probe {tid} that produced {xid}")
+    concluded = c.case.get("concluded_at")
+    for uid, use in c.uses.items():
+        excerpt = c.excerpts[use["excerpt"]]
+        received = c.received(excerpt["carrier"])
+        if received and before(use["at"], received):
+            errors.append(f"H5 {uid} is dated {use['at']}, before {excerpt['carrier']} was obtained ({received})")
+        if concluded:
+            for what, when in ((uid, use["at"]), (excerpt["carrier"], received)):
+                if when and before(concluded, when):
+                    errors.append(f"H5 {what} is dated {when}, after the conclusions it serves ({concluded})")
+        window, source = use.get("window", {}), c.sources[excerpt["source"]]
+        when = source.get("as_of")
+        if when and "from" in window and before(when, window["from"]):
+            errors.append(f"H5 {uid}: {source['id']} describes {when}, before the use's window opens ({window['from']})")
+        if when and "to" in window and before(window["to"], when):
+            errors.append(f"H5 {uid}: {source['id']} describes {when}, after the use's window closes ({window['to']})")
+    for event in c.events:
+        received = c.received(event["carrier"]) if event["carrier"] in c.carriers else None
+        if received and before(event["at"], received):
+            errors.append(f"H5 {event['id']} is dated {event['at']}, before {event['carrier']} was obtained ({received})")
+
+    # 6. A claim's status comes from its uses; several excerpts of one source are not independent.
+    for kid in c.claims:
+        for polarity in ("supports", "refutes"):
+            counted = [u for u in c.uses_of(kid) if u["polarity"] == polarity and u.get("disposition") in COUNTING]
+            per_source = {}
+            for u in counted:
+                per_source.setdefault(c.excerpts[u["excerpt"]]["source"], []).append(u["id"])
+            for source, ids in sorted(per_source.items()):
+                if len(ids) > 1:
+                    notes.append(f"{kid}: {', '.join(ids)} {polarity[:-1]} it from one source, {source}, and count as one (FPF C.2.2:4.3)")
+
+    # 7. A summary a model wrote points where to look; it is not evidence for or against.
+    models = {aid for aid, actor in c.actors.items() if actor["kind"] == "model"}
+    for uid, use in c.uses.items():
+        carrier = c.carriers[c.excerpts[use["excerpt"]]["carrier"]]
+        if carrier.get("made_by") in models and use["polarity"] in ("supports", "refutes"):
+            errors.append(f"H7 {uid} {use['polarity']} {use['target']} with an excerpt of {carrier['id']}, which a model wrote")
+        if use["by"] in models:
+            errors.append(f"H7 {uid} is recorded by a model; by names the person who checked it, drafted_by the model")
+    for fid, finding in c.findings.items():
+        if finding.get("author") in models:
+            errors.append(f"H7 {fid}: a model cannot be the author; author names the person, drafted_by the model")
+
+    # 8. A closed carrier keeps no file in a public case unless it is redacted (who holds it: the schema).
+    if c.case["public"]:
+        for cid, carrier in c.carriers.items():
+            if carrier["access"] in CLOSED and carrier.get("path") and not carrier.get("redacted"):
+                errors.append(f"H8 {cid} is {carrier['access']} and its file is kept in a public case")
+
+    # 9. A conclusion from absence rests on a search, and says why the thing would have left a trace there.
+    for uid, use in c.uses.items():
+        excerpt = c.excerpts[use["excerpt"]]
+        at = excerpt["at"]
+        is_search = "tool" in at and "scope" in at and ("patterns" in at or "query" in at)
+        if "absence" in use and not is_search and "query" not in at:
+            errors.append(f"H9 {uid} concludes from absence, and {excerpt['id']} is not a search with its tool and scope")
+        if SEARCH_RESULT.match(excerpt["text"]) and use["polarity"] in ("supports", "refutes") and "absence" not in use:
+            errors.append(f"H9 {uid} rests on a search that found nothing and does not say why the thing would have left a trace")
+    return errors, notes
+
+
+def soft(c):
+    """Soft checks: notes for the next version of the report."""
+    notes = []
+    max_age = c.case.get("live_snapshot_max_age_days", 30)
+    concluded = c.case.get("concluded_at")
+    for cid, carrier in c.carriers.items():
+        if carrier["kind"] != "live_system":
+            continue
+        if "as_of" not in carrier:
+            notes.append(f"{cid} {carrier['name']} is a live system with no moment it was looked at (FPF G.11)")
+        elif concluded and span(concluded)[0] - span(carrier["as_of"])[1] > timedelta(days=max_age):
+            notes.append(f"{cid} {carrier['name']} was looked at {carrier['as_of']}, more than {max_age} days before the conclusions")
+    for uid, use in c.uses.items():
+        if use.get("disposition") == "pass" and c.moves_price(use["target"]) and "rival" not in use:
+            notes.append(f"{uid} passes evidence that moves the price and names no live alternative")
+    for sid, source in c.sources.items():
+        if source.get("conversations", 1) > 1 and not source.get("joint"):
+            notes.append(f"{sid} {source['name']} records {source['conversations']} conversations as one source")
+    for fid, finding in c.findings.items():
+        if finding["kind"] == "version" and "price" in finding["routes"] and "propositions" not in finding:
+            notes.append(f"{fid} is a version and goes into the price without two propositions weighed")
+        reliance = finding.get("reliance")
+        if reliance and "price" in finding["routes"] and reliance["price"] not in COUNTING:
+            notes.append(f"{fid} goes into the price while it awaits {reliance['awaiting']} ({reliance['price']} to price it)")
+    for tid, act in c.acts.items():
+        performer = c.actors.get(act["performer"], {})
+        if act["kind"] == "probed" and performer.get("side") in PARTIES:
+            notes.append(f"{tid} was run by {performer['name']}, a party: work with a performer, not our own observation (FPF C.26.1)")
+    return notes
+
+
+def dispute(c):
+    """The dispute set: integrity from intake on, the custody chain, a time-stamp, tool versions, privilege."""
+    errors, notes = [], []
+    payload = c.folder / "data"
+
+    # D1. Every file is in the case, hashed, and in the manifest; nothing in the case goes unregistered.
+    registered = set()
+    for cid, carrier in c.carriers.items():
+        if carrier["kind"] in HASHED:
+            if "path" not in carrier:
+                errors.append(f"D1 {cid} has no file in the case")
+            else:
+                registered.add(carrier["path"])
+    if payload.is_dir():
+        for path in sorted(p for p in payload.rglob("*") if p.is_file()):
+            relative = path.relative_to(payload).as_posix()
+            if relative not in registered and not any(relative.startswith(r.rstrip("/") + "/") for r in registered):
+                errors.append(f"D1 data/{relative} is in the case and no carrier names it")
+    stamp = c.case.get("timestamp", {})
+    manifest = c.folder / stamp.get("manifest", "manifest-sha256.txt")
+    if manifest.exists():
+        listed = {}
+        for line in manifest.read_text(encoding="utf-8").splitlines():
+            digest, _, name = line.partition("  ")
+            listed[name.removeprefix("data/")] = digest
+        for carrier in c.carriers.values():
+            path = carrier.get("path")
+            if path and carrier["kind"] in ("file", "record") and listed.get(path) != carrier.get("sha256"):
+                errors.append(f"D1 {carrier['id']}: the manifest does not list data/{path} with its sha256")
+    else:
+        errors.append(f"D1 the manifest {manifest.name} is not in the case")
+
+    # D2. The chain of custody: intake first, then no event by anyone who did not hold the carrier.
+    events = {}
+    for event in c.events:
+        events.setdefault(event["carrier"], []).append(event)
+    for cid, carrier in c.carriers.items():
+        if "before_intake" not in carrier["obtained"]:
+            errors.append(f"D2 {cid}: how it came to be what was taken in (before_intake) is not said")
+        chain = sorted(events.get(cid, []), key=lambda e: span(e["at"])[0])
+        if not chain or chain[0]["type"] not in ("ingestion", "capture"):
+            errors.append(f"D2 {cid}: its events do not start with intake")
+            continue
+        holder = chain[0]["by"]
+        for event in chain[1:]:
+            if event["by"] != holder:
+                errors.append(f"D2 {event['id']} on {cid} is by {event['by']}, while {holder} holds it")
+            if event["type"] == "transfer":
+                holder = event["to"]
+
+    # D3. The hash is taken at intake and checked again before each use.
+    for cid, chain in events.items():
+        for event in chain:
+            if event["type"] == "ingestion" and c.carriers[cid]["kind"] in HASHED and "sha256" not in event:
+                errors.append(f"D3 {event['id']}: the intake of {cid} records no sha256")
+            if "sha256" in event and event["outcome"] == "success" and event["sha256"] != c.carriers[cid].get("sha256"):
+                errors.append(f"D3 {event['id']} records a sha256 for {cid} that is not the carrier's")
+            if event["type"] == "fixity check" and event["outcome"] == "failure":
+                errors.append(f"D3 {event['id']}: the fixity check of {cid} failed")
+    for uid, use in c.uses.items():
+        cid = c.excerpts[use["excerpt"]]["carrier"]
+        while c.carriers[cid].get("part_of"):
+            cid = c.carriers[cid]["part_of"]
+        if c.carriers[cid]["kind"] not in HASHED:
+            continue
+        checks = [e for e in events.get(cid, []) if e["type"] in ("fixity check", "message digest calculation")
+                  and "sha256" in e and not before(use["at"], e["at"])]
+        if not checks:
+            errors.append(f"D3 {uid}: {cid} is not checked against its hash after intake and before the use")
+        elif max(checks, key=lambda e: span(e["at"])[0])["outcome"] != "success":
+            errors.append(f"D3 {uid}: the last hash check of {cid} before the use failed")
+
+    # D4. An RFC 3161 time-stamp token over the manifest.
+    token = c.folder / stamp.get("token", "manifest.tsr")
+    if not token.exists():
+        errors.append(f"D4 the time-stamp token {token.name} is not in the case")
+    elif manifest.exists():
+        if shutil.which("openssl") is None:
+            notes.append("D4 the time-stamp token is present and not verified here: openssl is not installed")
+        else:
+            text = subprocess.run(["openssl", "ts", "-reply", "-in", str(token), "-text"],
+                                  capture_output=True, text=True).stdout
+            lines = text.split("Message data:", 1)[-1].splitlines()[1:]
+            data = []
+            for line in lines:
+                row = re.match(r"^\s+[0-9a-f]{4} - (.{47})", line + " " * 47)
+                if not row:
+                    break
+                data += re.findall(r"[0-9a-f]{2}", row.group(1))
+            hexes = "".join(data)
+            if "sha256" not in text.lower():
+                errors.append("D4 the time-stamp token does not use sha256")
+            elif hexes != sha256_file(manifest):
+                errors.append("D4 the time-stamp token is not over this manifest")
+            if "ca" in stamp:
+                verified = subprocess.run(["openssl", "ts", "-verify", "-data", str(manifest), "-in", str(token),
+                                           "-CAfile", str(c.folder / stamp["ca"])], capture_output=True, text=True)
+                if "Verification: OK" not in verified.stdout:
+                    errors.append("D4 the time-stamp token does not verify against its authority's certificate")
+            else:
+                notes.append("D4 the time-stamp token matches the manifest; no authority certificate is given to verify it")
+
+    # D5. Every tool names its version.
+    def versioned(tool):
+        return bool(re.search(r"\d", tool or ""))
+    for cid, carrier in c.carriers.items():
+        derived = carrier.get("derived_from", {})
+        if "carrier" in derived and not versioned(derived.get("tool")):
+            errors.append(f"D5 {cid} is made from {derived['carrier']} by no named tool and version")
+    for tid, act in c.acts.items():
+        if act["kind"] == "probed" and not versioned(act.get("tool")):
+            errors.append(f"D5 {tid}: the probe names no tool and version")
+    for xid, excerpt in c.excerpts.items():
+        if "tool" in excerpt["at"] and not versioned(excerpt["at"]["tool"]):
+            errors.append(f"D5 {xid}: the search names no tool version")
+    for event in c.events:
+        if event["type"] in ("message digest calculation", "fixity check", "replication", "redaction") and not versioned(event.get("tool")):
+            errors.append(f"D5 {event['id']} names no tool and version")
+
+    # D6. Every evaluation weighs two propositions: the schema.
+
+    # D7. Privileged material stays local: the case is not in a repository that has a remote.
+    inside = subprocess.run(["git", "-C", str(c.folder), "rev-parse", "--is-inside-work-tree"],
+                            capture_output=True, text=True) if shutil.which("git") else None
+    if inside and inside.returncode == 0 and inside.stdout.strip() == "true":
+        remotes = subprocess.run(["git", "-C", str(c.folder), "remote"], capture_output=True, text=True).stdout.split()
+        if remotes:
+            errors.append(f"D7 the case sits in a git repository with a remote ({', '.join(remotes)}); a dispute stays local")
+    for cid, carrier in c.carriers.items():
+        derived = carrier.get("derived_from", {})
+        if derived.get("carrier") in c.carriers and c.carriers[derived["carrier"]]["access"] == "privileged" \
+                and carrier["access"] != "privileged":
+            errors.append(f"D7 {cid} is made from privileged {derived['carrier']} and is not marked privileged")
+    return errors, notes
+
+
+def check(c):
+    """Every hard error and every note for a case, under its set."""
+    errors = references(c)
+    if errors:
+        return errors, []
+    errors, notes = hard(c)
+    notes += soft(c)
+    if c.dispute:
+        more, more_notes = dispute(c)
+        errors += more
+        notes += more_notes
+    return errors, notes

@@ -1,13 +1,19 @@
 # Evidence of Project Bletchley, as data. Memo pages 3 to 6 and 9.
+# Who did what, what carried it, and what it holds; the model is docs/evidence-model.md.
 # requests: the table "Requested · Received · Not received" on page 9.
-# items: every source a finding names in brackets, as one record each.
-#   request: the row of that table the item came in under; absent when no row covers it.
-#   named: true when the row's "Received" cell names the item; false when the item only falls
-#          under the row (a document among the 142, a file in the two repositories read).
-#   gap: why no row covers the item; required when request is absent and origin is not public.
-#   method: examine, interview or test (the OSCAL observation methods).
-#   origin: seller, seller_at_our_request or public.
-#   printed_as: the words the memo uses for the item inside a finding's brackets.
+# actors: the seller, its engineers, the examiner and the public systems read.
+# carriers: what holds the evidence. kind: file, folder, repository, paper, live_system or record.
+#   sha256 is null throughout: Rotormachine is fictional and there are no files.
+#   origin: original, or derived with derived_from (a carrier, a system, an act, or none with a reason).
+#   obtained: from whom, by which route, when, by whom; a time is as precise as it is written.
+#   access: open, confidential, privileged or personal; a closed carrier names who holds the original
+#   and how a party that disputes a finding gets it.
+# sources: what the carriers hold, one record for every source a finding names in brackets.
+#   request: the row of the request table it came in under; named: true when that row's "Received"
+#   cell names it; gap: why no row covers it. method: examine, interview or test (OSCAL).
+#   origin: seller, seller_at_our_request or public. printed_as: the words the memo uses for it.
+#   edition or as_of: which version, or the moment it describes. carried_by: its carriers.
+#   conversations: how many conversations one source records.
 # vague: words printed as a source that name no single item.
 # references: words printed as a source that point inside the memo, not at evidence.
 
@@ -38,86 +44,285 @@ requests:
     requested: A replay of March's last 90 seconds
     received: Run by the seller's engineers at our request, on one staging gateway pod
 
-items:
+actors:
+  - {id: P1, name: Rotormachine, kind: company, side: seller}
+  - {id: P2, name: Rotormachine engineers, kind: group, side: seller}
+  - {id: P3, name: Certificate Transparency logs, kind: system, side: third}
+  - {id: P4, name: Public DNS, kind: system, side: third}
+  - {id: P5, name: App stores, kind: company, side: third}
+  - {id: P9, name: Examiner, kind: person, side: buyer, role: examiner}
+
+carriers:
+  - {id: C1, name: Auction-engine repository, kind: repository, revision: 7c2d91e, origin: original,
+     obtained: {from: P1, via: read access, at: "2026-11-05", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C2, name: Payments repository, kind: repository, origin: original,
+     obtained: {from: P1, via: read access, at: "2026-11-05", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C3, name: "Commit metadata of all nine repositories", kind: file,
+     media_type: application/json, sha256: null, origin: derived,
+     derived_from: {system: nine repositories, exported_by: P1},
+     obtained: {from: P1, via: data room, at: "2026-11-05", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C4, name: "Dependency manifests of all nine repositories", kind: folder, sha256: null, origin: derived,
+     derived_from: {system: nine repositories, exported_by: P1},
+     obtained: {from: P1, via: data room, at: "2026-11-05", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C6, name: "Data room, 142 documents", kind: folder, sha256: null, origin: original,
+     obtained: {from: P1, via: data room, at: "2026-11-02", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C7, name: "Product documents", kind: file, media_type: application/pdf, sha256: null, origin: original,
+     part_of: C6, obtained: {from: P1, via: data room, at: "2026-11-02", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C8, name: "Product flows", kind: file, media_type: application/pdf, sha256: null, origin: original,
+     part_of: C6, obtained: {from: P1, via: data room, at: "2026-11-02", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C9, name: "Org chart", kind: file, media_type: application/pdf, sha256: null, origin: original,
+     part_of: C6, obtained: {from: P1, via: data room, at: "2026-11-02", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C10, name: "The runbook", kind: file, media_type: application/pdf, sha256: null, origin: original,
+     part_of: C6, obtained: {from: P1, via: data room, at: "2026-11-02", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C11, name: "DORA register of information", kind: file,
+     media_type: application/pdf, sha256: null, origin: original,
+     part_of: C6, obtained: {from: P1, via: data room, at: "2026-11-02", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C12, name: "Partner contracts in summary", kind: file,
+     media_type: application/pdf, sha256: null, origin: original,
+     part_of: C6, obtained: {from: P1, via: data room, at: "2026-11-02", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C13, name: "Purchase invoice of the confetti animation", kind: file,
+     media_type: application/pdf, sha256: null, origin: original,
+     part_of: C6, obtained: {from: P1, via: data room, at: "2026-11-02", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C14, name: "Accounts payable invoices", kind: file,
+     media_type: application/pdf, sha256: null, origin: original,
+     part_of: C6, obtained: {from: P1, via: data room, at: "2026-11-02", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C15, name: "Bank statements", kind: file, media_type: application/pdf, sha256: null, origin: original,
+     part_of: C6, obtained: {from: P1, via: data room, at: "2026-11-02", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C16, name: "The company's own offer page", kind: file,
+     media_type: application/pdf, sha256: null, origin: original,
+     part_of: C6, obtained: {from: P1, via: data room, at: "2026-11-02", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C17, name: "Share register", kind: file, media_type: application/pdf, sha256: null, origin: original,
+     part_of: C6, obtained: {from: P1, via: data room, at: "2026-11-02", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C18, name: "Nominee records", kind: file, media_type: application/pdf, sha256: null, origin: original,
+     part_of: C6, obtained: {from: P1, via: data room, at: "2026-11-02", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C19, name: "Report of the last penetration test", kind: file,
+     media_type: application/pdf, sha256: null, origin: original,
+     part_of: C6, obtained: {from: P1, via: data room, at: "2026-11-02", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C20, name: "Tracker of the penetration test findings", kind: file,
+     media_type: application/pdf, sha256: null, origin: original,
+     part_of: C6, obtained: {from: P1, via: data room, at: "2026-11-02", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C21, name: "Change calendar", kind: file, media_type: application/pdf, sha256: null, origin: original,
+     part_of: C6, obtained: {from: P1, via: data room, at: "2026-11-02", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C43, name: "Information memorandum", kind: file,
+     media_type: application/pdf, sha256: null, origin: original,
+     part_of: C6, obtained: {from: P1, via: data room, at: "2026-11-02", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C22, name: "Incident log export", kind: file, media_type: text/csv, sha256: null, origin: derived,
+     derived_from: {system: incident tracker, exported_by: P1},
+     obtained: {from: P1, via: data room, at: "2026-11-04", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C23, name: "Bid logs export", kind: file, media_type: text/csv, sha256: null, origin: derived,
+     derived_from: {system: bidding database, exported_by: P1},
+     obtained: {from: P1, via: data room, at: "2026-11-04", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C24, name: "Support logs and tickets export", kind: file,
+     media_type: text/csv, sha256: null, origin: derived,
+     derived_from: {system: support desk, exported_by: P1},
+     obtained: {from: P1, via: data room, at: "2026-11-04", by: P9},
+     access: personal, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C25, name: "Prompt logs export", kind: file, media_type: text/csv, sha256: null, origin: derived,
+     derived_from: {system: model gateway, exported_by: P1},
+     obtained: {from: P1, via: data room, at: "2026-11-04", by: P9},
+     access: personal, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C26, name: "Data-room logs export", kind: file, media_type: text/csv, sha256: null, origin: derived,
+     derived_from: {system: lot data rooms, exported_by: P1},
+     obtained: {from: P1, via: data room, at: "2026-11-04", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C27, name: "Cloud invoices", kind: file, media_type: application/pdf, sha256: null, origin: derived,
+     derived_from: {system: cloud provider billing, exported_by: P1},
+     obtained: {from: P1, via: data room, at: "2026-11-04", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C28, name: "Payroll export", kind: file, media_type: text/csv, sha256: null, origin: derived,
+     derived_from: {system: payroll system, exported_by: P1},
+     obtained: {from: P1, via: data room, at: "2026-11-04", by: P9},
+     access: personal, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C29, name: "IAM export", kind: file, media_type: application/json, sha256: null, origin: derived,
+     derived_from: {system: cloud IAM, exported_by: P1},
+     obtained: {from: P1, via: data room, at: "2026-11-04", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C30, name: "Backup configuration export", kind: file,
+     media_type: application/json, sha256: null, origin: derived,
+     derived_from: {system: backup service, exported_by: P1},
+     obtained: {from: P1, via: data room, at: "2026-11-04", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C31, name: "Warehouse export and grants export", kind: file,
+     media_type: text/csv, sha256: null, origin: derived,
+     derived_from: {system: data warehouse, exported_by: P1},
+     obtained: {from: P1, via: data room, at: "2026-11-04", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C32, name: "90 days of cloud audit log export", kind: file,
+     media_type: application/json, sha256: null, origin: derived,
+     derived_from: {system: cloud audit log, exported_by: P1},
+     obtained: {from: P1, via: data room, at: "2026-11-04", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C33, name: "CI data export", kind: file, media_type: text/csv, sha256: null, origin: derived,
+     derived_from: {system: CI system, exported_by: P1},
+     obtained: {from: P1, at: "2026-11", by: P9, unknowns: [via]},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C34, name: "On-call log export", kind: file, media_type: text/csv, sha256: null, origin: derived,
+     derived_from: {system: on-call scheduler, exported_by: P1},
+     obtained: {from: P1, at: "2026-11", by: P9, unknowns: [via]},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C35, name: "Product analytics export", kind: file, media_type: text/csv, sha256: null, origin: derived,
+     derived_from: {system: product analytics, exported_by: P1},
+     obtained: {from: P1, at: "2026-11", by: P9, unknowns: [via]},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C36, name: "Status history export", kind: file, media_type: text/csv, sha256: null, origin: derived,
+     derived_from: {system: status page, exported_by: P1},
+     obtained: {from: P1, at: "2026-11", by: P9, unknowns: [via]},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C37, name: Feature-flag service, kind: live_system, origin: original,
+     obtained: {from: P1, via: read access, at: "2026-11", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C38, name: Interview notes, kind: record, media_type: text/markdown, sha256: null, origin: derived,
+     derived_from: {act: T3}, made_by: P9,
+     obtained: {from: P9, via: written during the interviews, at: "2026-11", by: P9},
+     access: confidential, held_by: P9, obtain: "from HARD, under the deal's NDA"}
+  - {id: C39, name: Replay output, kind: file, media_type: text/plain, sha256: null, origin: derived,
+     derived_from: {act: T2}, made_by: P2,
+     obtained: {from: P2, via: shared after the run, at: "2026-11", by: P9},
+     access: confidential, held_by: P1, obtain: "from the seller, under the deal's NDA"}
+  - {id: C40, name: "Certificate transparency logs", kind: live_system, origin: original, as_of: "2026-11",
+     obtained: {from: P3, via: public query, at: "2026-11", by: P9},
+     access: open}
+  - {id: C41, name: "Public DNS", kind: live_system, origin: original, as_of: "2026-11",
+     obtained: {from: P4, via: public query, at: "2026-11", by: P9},
+     access: open}
+  - {id: C42, name: App-store builds, kind: file,
+     media_type: application/octet-stream, sha256: null, origin: original,
+     obtained: {from: P5, via: public download, at: "2026-11", by: P9},
+     access: open}
+  - {id: C44, name: Self-outbid query result, kind: file, media_type: text/csv, sha256: null, origin: derived,
+     derived_from: {carrier: C23, by: P9, tool: "duckdb 1.1", at: "2026-11-06T09:30+01:00"}, made_by: P9,
+     obtained: {from: P9, via: query on C23, at: "2026-11-06T09:30+01:00", by: P9},
+     access: confidential,
+     held_by: P9, obtain: "from HARD, with C23 from the seller, under the deal's NDA"}
+  - {id: C45, name: "Work log, Project Bletchley", kind: record, media_type: text/markdown, sha256: null,
+     origin: original, made_by: P9, obtained: {from: P9, via: kept during fieldwork, at: "2026-11", by: P9},
+     access: confidential, held_by: P9, obtain: "from HARD, under the deal's NDA"}
+
+sources:
   # Code
   - {id: E1, name: Auction-engine code, request: R1, named: true, method: examine, origin: seller,
-     printed_as: [code, auction-engine code, auction-engine and payments code]}
+     printed_as: [code, auction-engine code, auction-engine and payments code], edition: 7c2d91e,
+     carried_by: [C1]}
   - {id: E2, name: Payments code, request: R1, named: true, method: examine, origin: seller,
-     printed_as: [code, auction-engine and payments code, payments repository]}
-  - {id: E3, name: Commit metadata of all nine repositories, request: R1, named: true, method: examine, origin: seller,
-     printed_as: [repository history]}
-  - {id: E4, name: Dependency manifests of all nine repositories, request: R1, named: true, method: examine, origin: seller,
-     printed_as: [manifests, dependency manifests of all nine repositories]}
-  - {id: E5, name: CI configuration and tests of the two repositories read, request: R1, named: false, method: examine,
-     origin: seller, printed_as: [CI configuration and tests of the two repositories read]}
+     printed_as: [code, auction-engine and payments code, payments repository], as_of: "2026-11-05",
+     carried_by: [C2]}
+  - {id: E3, name: Commit metadata of all nine repositories, request: R1, named: true, method: examine,
+     origin: seller, printed_as: [repository history], as_of: "2026-11-05", carried_by: [C3]}
+  - {id: E4, name: Dependency manifests of all nine repositories, request: R1, named: true, method: examine,
+     origin: seller, printed_as: [manifests, dependency manifests of all nine repositories], as_of: "2026-11-05",
+     carried_by: [C4]}
+  - {id: E5, name: CI configuration and tests of the two repositories read, request: R1, named: false,
+     method: examine, origin: seller, printed_as: [CI configuration and tests of the two repositories read],
+     as_of: "2026-11-05", carried_by: [C1, C2]}
   # Documents
   - {id: E6, name: Data-room documents, request: R2, named: true, method: examine, origin: seller,
-     printed_as: [documents, data room]}
+     printed_as: [documents, data room], as_of: "2026-11-02", carried_by: [C6]}
   - {id: E7, name: Product documents, request: R2, named: false, method: examine, origin: seller,
-     printed_as: [product documents]}
+     printed_as: [product documents], as_of: "2026-11-02", carried_by: [C7]}
   - {id: E8, name: Product flows, request: R2, named: false, method: examine, origin: seller,
-     printed_as: [product flows]}
-  - {id: E9, name: Org chart, request: R2, named: false, method: examine, origin: seller, printed_as: [org chart]}
-  - {id: E10, name: The runbook, request: R2, named: false, method: examine, origin: seller, printed_as: [runbook]}
+     printed_as: [product flows], as_of: "2026-11-02", carried_by: [C8]}
+  - {id: E9, name: Org chart, request: R2, named: false, method: examine, origin: seller,
+     printed_as: [org chart], as_of: "2026-11-02", carried_by: [C9]}
+  - {id: E10, name: The runbook, request: R2, named: false, method: examine, origin: seller,
+     printed_as: [runbook], as_of: "2026-11-02", carried_by: [C10]}
   - {id: E11, name: DORA register of information, request: R2, named: false, method: examine, origin: seller,
-     printed_as: [register]}
+     printed_as: [register], as_of: "2026-11-02", carried_by: [C11]}
   - {id: E12, name: Partner contracts in summary, request: R2, named: true, method: examine, origin: seller,
-     printed_as: [contract summaries]}
-  - {id: E13, name: Purchase invoice of the confetti animation, request: R2, named: false, method: examine, origin: seller,
-     printed_as: [purchase invoice]}
+     printed_as: [contract summaries], as_of: "2026-11-02", carried_by: [C12]}
+  - {id: E13, name: Purchase invoice of the confetti animation, request: R2, named: false, method: examine,
+     origin: seller, printed_as: [purchase invoice], as_of: "2026-11-02", carried_by: [C13]}
   - {id: E14, name: Accounts payable invoices, request: R2, named: false, method: examine, origin: seller,
-     printed_as: [invoices]}
+     printed_as: [invoices], as_of: "2026-11-02", carried_by: [C14]}
   - {id: E15, name: Bank statements, request: R2, named: false, method: examine, origin: seller,
-     printed_as: [bank statements]}
+     printed_as: [bank statements], as_of: "2026-11-02", carried_by: [C15]}
   - {id: E16, name: The company's own offer page, request: R2, named: false, method: examine, origin: seller,
-     printed_as: [offer page]}
-  - {id: E17, name: Share register, request: R2, named: false, method: examine, origin: seller, printed_as: [share register]}
-  - {id: E18, name: Nominee records, request: R2, named: false, method: examine, origin: seller, printed_as: [nominee records]}
-  - {id: E19, name: Report of the last penetration test, request: R2, named: false, method: examine, origin: seller,
-     printed_as: [test report]}
-  - {id: E20, name: Tracker of the penetration test findings, request: R2, named: false, method: examine, origin: seller,
-     printed_as: [tracker]}
-  - {id: E21, name: Change calendar, request: R2, named: false, method: examine, origin: seller, printed_as: [change calendar]}
-  - {id: E43, name: Information memorandum, request: R2, named: false, method: examine, origin: seller, printed_as: [],
-     note: "No finding names it in brackets; every claim on page 7 is made in it"}
+     printed_as: [offer page], as_of: "2026-11-02", carried_by: [C16]}
+  - {id: E17, name: Share register, request: R2, named: false, method: examine, origin: seller,
+     printed_as: [share register], as_of: "2026-11-02", carried_by: [C17]}
+  - {id: E18, name: Nominee records, request: R2, named: false, method: examine, origin: seller,
+     printed_as: [nominee records], as_of: "2026-11-02", carried_by: [C18]}
+  - {id: E19, name: Report of the last penetration test, request: R2, named: false, method: examine,
+     origin: seller, printed_as: [test report], as_of: "2026-11-02", carried_by: [C19]}
+  - {id: E20, name: Tracker of the penetration test findings, request: R2, named: false, method: examine,
+     origin: seller, printed_as: [tracker], as_of: "2026-11-02", carried_by: [C20]}
+  - {id: E21, name: Change calendar, request: R2, named: false, method: examine, origin: seller,
+     printed_as: [change calendar], as_of: "2026-11-02", carried_by: [C21]}
+  - {id: E43, name: Information memorandum, request: R2, named: false, method: examine, origin: seller,
+     printed_as: [], note: "No finding names it in brackets; every claim on page 7 is made in it",
+     edition: "October 2026", carried_by: [C43]}
   # Logs and exports
   - {id: E22, name: Incident log, request: R3, named: true, method: examine, origin: seller,
-     printed_as: [incident log, incident reports]}
-  - {id: E23, name: Bid logs, request: R3, named: true, method: examine, origin: seller, printed_as: [bid logs, user agents]}
+     printed_as: [incident log, incident reports], as_of: "2026-10-31", carried_by: [C22]}
+  - {id: E23, name: Bid logs, request: R3, named: true, method: examine, origin: seller,
+     printed_as: [bid logs, user agents], as_of: "2026-10-31", carried_by: [C23, C44]}
   - {id: E24, name: Support logs and tickets, request: R3, named: true, method: examine, origin: seller,
-     printed_as: [support logs, support tickets, support and prompt logs]}
+     printed_as: [support logs, support tickets, support and prompt logs], as_of: "2026-10-31",
+     carried_by: [C24]}
   - {id: E25, name: Prompt logs, request: R3, named: true, method: examine, origin: seller,
-     printed_as: [support and prompt logs]}
-  - {id: E26, name: Data-room logs, request: R3, named: true, method: examine, origin: seller, printed_as: [data-room logs]}
-  - {id: E27, name: Cloud invoices, request: R3, named: true, method: examine, origin: seller, printed_as: [cloud invoices]}
+     printed_as: [support and prompt logs], as_of: "2026-10-31", carried_by: [C25]}
+  - {id: E26, name: Data-room logs, request: R3, named: true, method: examine, origin: seller,
+     printed_as: [data-room logs], as_of: "2026-10-31", carried_by: [C26]}
+  - {id: E27, name: Cloud invoices, request: R3, named: true, method: examine, origin: seller,
+     printed_as: [cloud invoices], as_of: "2026-10-31", carried_by: [C27]}
   - {id: E28, name: Payroll export, request: R3, named: true, method: examine, origin: seller, printed_as: [],
-     note: "No finding names it in brackets; the cost rule on page 9 rests on it"}
-  - {id: E29, name: IAM export, request: R3, named: true, method: examine, origin: seller, printed_as: [IAM export]}
+     note: "No finding names it in brackets; the cost rule on page 9 rests on it", as_of: "2026-10-31",
+     carried_by: [C28]}
+  - {id: E29, name: IAM export, request: R3, named: true, method: examine, origin: seller,
+     printed_as: [IAM export], as_of: "2026-10-31", carried_by: [C29]}
   - {id: E30, name: Backup configuration export, request: R3, named: true, method: examine, origin: seller,
-     printed_as: [backup configuration]}
+     printed_as: [backup configuration], as_of: "2026-10-31", carried_by: [C30]}
   - {id: E31, name: Warehouse export and grants, request: R3, named: true, method: examine, origin: seller,
-     printed_as: [warehouse export, warehouse grants]}
+     printed_as: [warehouse export, warehouse grants], as_of: "2026-10-31", carried_by: [C31]}
   - {id: E32, name: 90 days of cloud audit log, request: R3, named: true, method: examine, origin: seller,
-     printed_as: [cloud audit log]}
-  - {id: E33, name: CI data, method: examine, origin: seller, printed_as: [CI data],
-     gap: "Releases, rollbacks and lead times; page 9 lists no CI history among the logs and exports received"}
-  - {id: E34, name: On-call log, method: examine, origin: seller, printed_as: [on-call log],
-     gap: "Page 9 lists incident, bid, support and prompt logs, not an on-call log"}
-  - {id: E35, name: Product analytics, method: examine, origin: seller, printed_as: [product analytics],
-     gap: "Not on page 9 under this name; it may be the warehouse export"}
-  - {id: E36, name: Status history, method: examine, origin: seller, printed_as: [status history],
-     gap: "Not on page 9, which lists production metrics below monthly level as not received; F9 prints availability in pitch hours"}
-  - {id: E37, name: Feature-flag service, method: examine, origin: seller, printed_as: [flag service],
-     gap: "Page 9 lists no export of the flag service"}
+     printed_as: [cloud audit log], as_of: "2026-10-31", carried_by: [C32]}
+  - {id: E33, name: CI data,
+     gap: "Releases, rollbacks and lead times; page 9 lists no CI history among the logs and exports received",
+     method: examine, origin: seller, printed_as: [CI data], as_of: "2026-11", carried_by: [C33]}
+  - {id: E34, name: On-call log, gap: "Page 9 lists incident, bid, support and prompt logs, not an on-call log",
+     method: examine, origin: seller, printed_as: [on-call log], as_of: "2026-11", carried_by: [C34]}
+  - {id: E35, name: Product analytics, gap: "Not on page 9 under this name; it may be the warehouse export",
+     method: examine, origin: seller, printed_as: [product analytics], as_of: "2026-11", carried_by: [C35]}
+  - {id: E36, name: Status history,
+     gap: "Not on page 9, which lists production metrics below monthly level as not received; F9 prints availability in pitch hours",
+     method: examine, origin: seller, printed_as: [status history], as_of: "2026-11", carried_by: [C36]}
+  - {id: E37, name: Feature-flag service, gap: "Page 9 lists no export of the flag service", method: examine,
+     origin: seller, printed_as: [flag service], as_of: "2026-11", carried_by: [C37]}
   # People and tests
   - {id: E38, name: Interviews, request: R4, named: true, method: interview, origin: seller,
-     printed_as: [interviews, interview, finance team]}
-  - {id: E39, name: Replay of March's last 90 seconds, request: R5, named: true, method: test, origin: seller_at_our_request,
-     printed_as: [replay run by the seller's engineers at our request]}
+     printed_as: [interviews, interview, finance team], as_of: "2026-11", carried_by: [C38], conversations: 6}
+  - {id: E39, name: Replay of March's last 90 seconds, request: R5, named: true, method: test,
+     origin: "seller_at_our_request", printed_as: [replay run by the seller's engineers at our request],
+     as_of: "2026-11", carried_by: [C39]}
   # Public sources
-  - {id: E40, name: Certificate transparency logs, method: examine, origin: public, printed_as: [certificate logs]}
-  - {id: E41, name: Public DNS, method: examine, origin: public, printed_as: [DNS]}
-  - {id: E42, name: App-store builds, method: examine, origin: public, printed_as: [store builds]}
+  - {id: E40, name: Certificate transparency logs, method: examine, origin: public,
+     printed_as: [certificate logs], as_of: "2026-11", carried_by: [C40]}
+  - {id: E41, name: Public DNS, method: examine, origin: public, printed_as: [DNS], as_of: "2026-11",
+     carried_by: [C41]}
+  - {id: E42, name: App-store builds, method: examine, origin: public, printed_as: [store builds],
+     as_of: "2026-11", carried_by: [C42]}
 
 vague: [logs]
 references: [claims register]

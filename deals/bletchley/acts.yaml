@@ -1,0 +1,17 @@
+# Who said, wrote, issued, did or probed what, when, and where it is recorded.
+# Only the acts the claims and uses below rest on. Times are as precise as they are written; a time of
+# day carries its zone. status: established, or candidate when the act is known only from its record.
+# A probe names the claim or finding it tests, the rivals it tells apart, when they were declared, what
+# each predicts, and the excerpts that hold its result.
+- {id: T1, kind: issued, performer: P1, addressed_to: prospective buyers, channel: information memorandum,
+   at: "2026-10", status: candidate, unknowns: [individual author, day], recorded_in: C43}
+- {id: T2, kind: probed, performer: P2, requested_by: P9, at: "2026-11", status: established, recorded_in: C39,
+   tests: F2, unknowns: [day]}
+- {id: T3, kind: said, performer: P1, at: "2026-11", status: established, recorded_in: C38,
+   unknowns: [individual speakers, day of each conversation]}
+- {id: T7, kind: probed, performer: P9, at: "2026-11-06T11:20+01:00", status: established, recorded_in: C45,
+   tool: "ripgrep 14.1", tests: K4, rivals_declared_at: "2026-11-06T10:05+01:00",
+   rivals: {H1: "a model chooses the bids", H2: "fixed rules choose the bids"},
+   predicts: {H1: "an ML library import or a call to an inference endpoint in the code",
+              H2: "neither, anywhere in the code"},
+   result: [X12, X13, X14]}

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Uses",
+  "description": "What one excerpt shows about one claim or finding. No generic edge: a polarity and one sentence on what exactly it shows.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["id", "excerpt", "target", "polarity", "shows", "by", "at"],
+    "additionalProperties": false,
+    "properties": {
+      "id": {"type": "string", "pattern": "^U[0-9]+$"},
+      "excerpt": {"$ref": "common.schema.json#/$defs/excerpt"},
+      "target": {"oneOf": [{"$ref": "common.schema.json#/$defs/claim"}, {"$ref": "common.schema.json#/$defs/finding"}]},
+      "polarity": {"enum": ["supports", "refutes", "limits", "neutral"]},
+      "shows": {"type": "string", "minLength": 1},
+      "scope": {"type": "string", "minLength": 1, "description": "The part of the target this use speaks to, when not all of it."},
+      "by": {"$ref": "common.schema.json#/$defs/actor"},
+      "at": {"$ref": "common.schema.json#/$defs/time"},
+      "drafted_by": {"$ref": "common.schema.json#/$defs/actor", "description": "A model that drafted the use; by is then the person who checked it."},
+      "disposition": {"$ref": "common.schema.json#/$defs/disposition"},
+      "rival": {"type": "string", "minLength": 1, "description": "The live alternative the use leaves open."},
+      "window": {"type": "object", "additionalProperties": false, "minProperties": 1,
+                 "properties": {"from": {"$ref": "common.schema.json#/$defs/time"}, "to": {"$ref": "common.schema.json#/$defs/time"}},
+                 "description": "The period the excerpt must describe for the use to hold."},
+      "limit": {"type": "string", "minLength": 1},
+      "about_carrier": {"type": "boolean", "description": "The use is about the carrier itself, so the whole carrier may be its address."},
+      "absence": {"type": "object", "required": ["why_trace"], "additionalProperties": false,
+                  "properties": {"why_trace": {"type": "string", "minLength": 1, "description": "Why what was searched for would have left a trace in what was searched (FPF RMP.11:4.4)."}}}
+    }
+  }
+}

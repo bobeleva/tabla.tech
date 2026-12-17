@@ -1,20 +1,22 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Claims register",
-  "description": "What the seller's documents say, what primary evidence shows, and how each claim ends. A claim's status is rebuilt from its evidence, as in CycloneDX declarations: an observed claim rests on evidence, a contradicted one on counter-evidence.",
+  "title": "Claims",
+  "description": "What the other side says, in which act and where it stands. The status is rebuilt from the uses aimed at the claim.",
   "type": "array",
   "items": {
-    "type": "object", "required": ["claim", "found", "findings", "source"], "additionalProperties": false,
+    "type": "object",
+    "required": ["id", "text", "kind", "act", "excerpt", "findings"],
+    "additionalProperties": false,
     "properties": {
-      "claim": {"type": "string", "minLength": 1},
-      "found": {"type": "string", "minLength": 1},
-      "status": {"enum": ["observed", "contradicted", "not_verified"]},
-      "findings": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][0-9]+$"}, "uniqueItems": true},
-      "source": {"type": "string", "pattern": "^E[0-9]+$", "description": "The evidence item in which the seller makes the claim."},
-      "evidence": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^E[0-9]+$"},
-                   "description": "Items that show what the claim says."},
-      "counter_evidence": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^E[0-9]+$"},
-                           "description": "Items that show the opposite of what the claim says."}
+      "id": {"$ref": "common.schema.json#/$defs/claim"},
+      "text": {"type": "string", "minLength": 1},
+      "kind": {"enum": ["state", "forecast", "count"], "description": "state: what is the case now. forecast: what will be. count: a figure counted in the other side's documents, not a claim to test."},
+      "act": {"$ref": "common.schema.json#/$defs/act"},
+      "excerpt": {"$ref": "common.schema.json#/$defs/excerpt"},
+      "about": {"type": "string", "minLength": 1},
+      "findings": {"type": "array", "uniqueItems": true, "items": {"$ref": "common.schema.json#/$defs/finding"}},
+      "found": {"type": "string", "minLength": 1, "description": "What the report prints against the claim."},
+      "status": {"enum": ["observed", "contradicted", "disputed", "not_verified"], "description": "What the report prints; the check rebuilds it."}
     }
   }
 }

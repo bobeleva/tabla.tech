@@ -15,8 +15,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install -r requirements.txt
-      - name: Rebuild every figure and list of each deal and compare with its memo
+      - run: pip install -r requirements.txt pytest
+      - name: Each hard check fails on a record broken for it
+        run: python -m pytest tests -q
+      - name: Check the records of each deal and rebuild what its memo derives
         run: |
           for deal in deals/*/; do
             python tools/check.py "$deal"

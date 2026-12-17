@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Evidence",
-  "description": "What was requested and received, and every source a finding names, each traced to a request or to a public origin. Field names follow OSCAL assessment results and CycloneDX declarations where they have one; see docs/evidence-model.md.",
+  "description": "What was requested and received, who acted, what carries the evidence, what it holds, and what happened to each carrier since it was taken in. See docs/evidence-model.md.",
   "type": "object",
-  "required": ["requests", "items"],
+  "required": ["requests", "actors", "carriers", "sources"],
   "additionalProperties": false,
   "properties": {
     "requests": {
-      "type": "array", "minItems": 1,
+      "type": "array",
       "items": {
         "type": "object", "required": ["id", "area", "requested", "received"], "additionalProperties": false,
         "properties": {
@@ -15,40 +15,142 @@
           "area": {"type": "string", "minLength": 1},
           "requested": {"type": "string", "minLength": 1},
           "received": {"type": "string", "minLength": 1},
-          "not_received": {"type": "string", "minLength": 1}
+          "not_received": {"type": "string", "minLength": 1},
+          "at": {"$ref": "common.schema.json#/$defs/time"}
         }
       }
     },
-    "items": {
+    "actors": {
       "type": "array", "minItems": 1,
       "items": {
-        "type": "object",
-        "required": ["id", "name", "method", "origin", "printed_as"],
-        "additionalProperties": false,
+        "type": "object", "required": ["id", "name", "kind"], "additionalProperties": false,
         "properties": {
-          "id": {"type": "string", "pattern": "^E[0-9]+$"},
+          "id": {"$ref": "common.schema.json#/$defs/actor"},
           "name": {"type": "string", "minLength": 1},
-          "request": {"type": "string", "pattern": "^R[0-9]+$"},
-          "named": {"type": "boolean", "description": "The request's Received cell names the item."},
-          "gap": {"type": "string", "minLength": 1, "description": "Why no request covers the item."},
-          "method": {"enum": ["examine", "interview", "test"], "description": "OSCAL observation method, in lower case."},
-          "origin": {"enum": ["seller", "seller_at_our_request", "public"]},
-          "printed_as": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
-          "href": {"type": "string", "description": "Where the item can be retrieved (OSCAL relevant-evidence href, CycloneDX evidence data url)."},
-          "collected": {"type": "string", "format": "date-time"},
-          "expires": {"type": "string", "format": "date-time"},
-          "note": {"type": "string", "minLength": 1}
+          "kind": {"enum": ["person", "group", "company", "system", "tool", "model"]},
+          "side": {"enum": ["buyer", "seller", "claimant", "respondent", "third"], "description": "Whom the actor acts for."},
+          "role": {"type": "string", "minLength": 1, "description": "When a conclusion depends on it, e.g. examiner."}
+        }
+      }
+    },
+    "carriers": {
+      "type": "array", "minItems": 1,
+      "items": {"$ref": "#/$defs/carrier"}
+    },
+    "sources": {
+      "type": "array", "minItems": 1,
+      "items": {"$ref": "#/$defs/source"}
+    },
+    "events": {
+      "description": "What happened to each carrier since it was taken in, after the PREMIS event types. Required in a dispute, without gaps from intake on.",
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["id", "carrier", "type", "at", "by", "outcome"], "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "pattern": "^V[0-9]+$"},
+          "carrier": {"$ref": "common.schema.json#/$defs/carrier"},
+          "type": {"enum": ["ingestion", "message digest calculation", "fixity check", "replication", "redaction", "transfer", "capture"]},
+          "at": {"$ref": "common.schema.json#/$defs/time"},
+          "by": {"$ref": "common.schema.json#/$defs/actor"},
+          "to": {"$ref": "common.schema.json#/$defs/actor", "description": "Who holds the carrier after a transfer."},
+          "tool": {"$ref": "common.schema.json#/$defs/tool"},
+          "outcome": {"enum": ["success", "failure"]},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "detail": {"type": "string", "minLength": 1}
         },
-        "allOf": [
-          {"if": {"required": ["request"]}, "then": {"required": ["named"], "not": {"required": ["gap"]}}},
-          {"if": {"not": {"required": ["request"]}, "properties": {"origin": {"not": {"const": "public"}}}},
-           "then": {"required": ["gap"]}}
-        ]
+        "if": {"properties": {"type": {"const": "transfer"}}}, "then": {"required": ["to"]}
       }
     },
     "vague": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1},
-              "description": "Words printed as a source that name no single item."},
+              "description": "Words printed as a source that name no single source."},
     "references": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1},
                    "description": "Words printed as a source that point inside the memo."}
+  },
+  "$defs": {
+    "carrier": {
+      "type": "object",
+      "required": ["id", "name", "kind", "origin", "obtained", "access"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "common.schema.json#/$defs/carrier"},
+        "name": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["file", "folder", "repository", "paper", "live_system", "record"]},
+        "media_type": {"type": "string", "pattern": "^[a-z]+/[a-zA-Z0-9.+-]+$"},
+        "sha256": {"oneOf": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}, {"type": "null"}],
+                   "description": "For a file or record; for a folder, of its manifest. null only in a sample."},
+        "path": {"type": "string", "minLength": 1, "description": "Where the file lies in the case folder, under data/."},
+        "revision": {"type": "string", "minLength": 1},
+        "as_of": {"$ref": "common.schema.json#/$defs/time", "description": "For a live system: the moment it was looked at."},
+        "origin": {"enum": ["original", "derived"]},
+        "derived_from": {
+          "description": "What a derived carrier was made from: another carrier, a system it was exported from, an act it records, or none, said with the reason.",
+          "type": "object", "additionalProperties": false, "minProperties": 1,
+          "properties": {
+            "carrier": {"$ref": "common.schema.json#/$defs/carrier"},
+            "system": {"type": "string", "minLength": 1},
+            "exported_by": {"$ref": "common.schema.json#/$defs/actor"},
+            "act": {"$ref": "common.schema.json#/$defs/act"},
+            "none": {"type": "string", "minLength": 1},
+            "by": {"$ref": "common.schema.json#/$defs/actor"},
+            "tool": {"$ref": "common.schema.json#/$defs/tool"},
+            "at": {"$ref": "common.schema.json#/$defs/time"},
+            "how": {"type": "string", "minLength": 1, "description": "Screenshot, translation, transcript, export, query."}
+          },
+          "oneOf": [{"required": ["carrier"]}, {"required": ["system"]}, {"required": ["act"]}, {"required": ["none"]}]
+        },
+        "part_of": {"$ref": "common.schema.json#/$defs/carrier"},
+        "made_by": {"$ref": "common.schema.json#/$defs/actor"},
+        "obtained": {
+          "type": "object", "required": ["from", "by"], "additionalProperties": false,
+          "properties": {
+            "from": {"$ref": "common.schema.json#/$defs/actor"},
+            "via": {"type": "string", "minLength": 1},
+            "at": {"$ref": "common.schema.json#/$defs/time"},
+            "by": {"$ref": "common.schema.json#/$defs/actor"},
+            "before_intake": {"type": "string", "minLength": 1, "description": "How the carrier came to be what was taken in, before the chain of events starts (e.g. a Google Takeout and its manifest)."},
+            "unknowns": {"$ref": "common.schema.json#/$defs/unknowns"}
+          }
+        },
+        "access": {"enum": ["open", "confidential", "privileged", "personal"]},
+        "held_by": {"$ref": "common.schema.json#/$defs/actor", "description": "Who holds the original of a closed carrier."},
+        "obtain": {"type": "string", "minLength": 1, "description": "How a party that disputes a finding gets the original."},
+        "redacted": {"type": "boolean", "description": "The file kept here is a redacted copy."},
+        "unknowns": {"$ref": "common.schema.json#/$defs/unknowns"}
+      },
+      "allOf": [
+        {"if": {"properties": {"origin": {"const": "derived"}}}, "then": {"required": ["derived_from"]}},
+        {"if": {"properties": {"kind": {"enum": ["file", "folder", "record"]}}}, "then": {"required": ["sha256"]}},
+        {"if": {"properties": {"kind": {"enum": ["file", "record"]}}}, "then": {"required": ["media_type"]}},
+        {"if": {"properties": {"access": {"enum": ["confidential", "privileged", "personal"]}}}, "then": {"required": ["held_by", "obtain"]}}
+      ]
+    },
+    "source": {
+      "type": "object",
+      "required": ["id", "name", "method", "origin", "printed_as", "carried_by"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "common.schema.json#/$defs/source"},
+        "name": {"type": "string", "minLength": 1},
+        "request": {"type": "string", "pattern": "^R[0-9]+$"},
+        "named": {"type": "boolean", "description": "The request's Received cell names the source."},
+        "gap": {"type": "string", "minLength": 1, "description": "Why no request covers the source."},
+        "method": {"enum": ["examine", "interview", "test"], "description": "OSCAL observation method, in lower case."},
+        "origin": {"enum": ["seller", "seller_at_our_request", "public", "claimant", "respondent", "third_party"]},
+        "printed_as": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "edition": {"type": "string", "minLength": 1},
+        "as_of": {"$ref": "common.schema.json#/$defs/time"},
+        "carried_by": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "common.schema.json#/$defs/carrier"}},
+        "about": {"type": "string", "minLength": 1},
+        "conversations": {"type": "integer", "minimum": 1, "description": "How many conversations the source records."},
+        "joint": {"type": "boolean", "description": "Several people made one statement together (FPF A.2.9:4.5)."},
+        "note": {"type": "string", "minLength": 1}
+      },
+      "anyOf": [{"required": ["edition"]}, {"required": ["as_of"]}],
+      "allOf": [
+        {"if": {"required": ["request"]}, "then": {"required": ["named"], "not": {"required": ["gap"]}}},
+        {"if": {"not": {"required": ["request"]}, "properties": {"origin": {"enum": ["seller", "seller_at_our_request"]}}},
+         "then": {"required": ["gap"]}}
+      ]
+    }
   }
 }

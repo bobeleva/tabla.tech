@@ -1,44 +1,54 @@
 # tabla
 
-A technology due diligence memo kept as data. The findings, their costs, their routes into the deal and
-the evidence they rest on are records in YAML. The figures and lists the memo derives are rebuilt from those
-records and compared with what the memo states, so a number that no longer follows from its inputs fails
-the build; every source the memo prints is traced to an item of evidence and to the request it came in
-under.
+A technology due diligence memo kept as data, and the evidence under it kept so that it can be reopened by
+someone else and disputed by the other side. The findings, their costs, their routes into the deal, the
+claims the seller makes and the evidence for and against each are records in YAML. The figures and lists
+the memo derives are rebuilt from those records and compared with what the memo states, so a number that
+no longer follows from its inputs fails the build. Every use of evidence points at an excerpt: a place
+inside a carrier, with its text word for word, and says which way it points and what exactly it shows.
+
+The same records run under two sets of checks: **deal**, for due diligence, and **dispute**, which adds
+what a court asks of exhibits: hashes at intake and before each use, a custody chain without gaps, an
+RFC 3161 time-stamp, tool versions, and privileged material that stays local. The model and the rules are
+in [docs/evidence-model.md](docs/evidence-model.md).
 
 The one deal here, Project Bletchley, is the sample red-flag memo published at
 [rotormachine.com](https://rotormachine.com). Rotormachine, the company in it, is fictional; the method is not.
 
 ## What is here
 
-- `deals/bletchley/parameters.yaml`: the rate per engineer-month, the contingency, the entry multiple and
+- `deals/bletchley/case.yaml`: the case, the set of checks it runs under (deal), the zone of its dates and
+  the date of its conclusions.
+- `deals/bletchley/evidence.yaml`: what was requested and received (page 9); the actors; the carriers that
+  hold the evidence, each with how, when and from whom it was obtained and who holds a closed original;
+  and the sources, one for every source a finding names, with the carriers that carry it.
+- `deals/bletchley/acts.yaml`, `excerpts.yaml`, `uses.yaml`: who issued or probed what and when, the
+  excerpts the claims stand in and rest on, and what each excerpt shows about a claim or a finding.
+- `deals/bletchley/claims.yaml`: the AI claims register the memo prints. Each claim names the act it is
+  made in and the excerpt where it stands; its status is rebuilt from the uses aimed at it.
+- `deals/bletchley/findings.yaml`: the findings register. Each finding has a kind (observation, analysis,
+  version, evaluation, categorical), an author, a severity, a likelihood, a confidence, a cost as
+  engineers × months plus external spend, its routes into the deal, and, while it awaits the legal DD,
+  what may be done with it now.
+- `deals/bletchley/financials.yaml`, `levers.yaml`, `parameters.yaml`: revenue by line, the price bridge
+  inputs, the value creation levers, the rate per engineer-month, the contingency, the entry multiple and
   the rating matrix.
-- `deals/bletchley/findings.yaml`: the findings register. Each finding has a severity, a likelihood, a
-  confidence, a cost as engineers × months plus external spend, and its routes into the deal.
-- `deals/bletchley/financials.yaml`, `levers.yaml`: revenue by line, the price bridge inputs and the
-  value creation levers.
-- `deals/bletchley/memo_lists.yaml`: the lists the memo prints outside the register.
-- `deals/bletchley/options.yaml`: the options the memo compares for a finding, each costed by the same rule.
-- `deals/bletchley/claims.yaml`: the AI claims register the memo prints, what the seller's documents say
-  against primary evidence, each claim ending as observed, contradicted or not verified. Each claim names the
-  item it is made in, and the evidence or counter-evidence it ends on.
-- `deals/bletchley/questions.yaml`: the open questions for management.
-- `deals/bletchley/evidence.yaml`: what was requested and received (page 9), and every source a finding
-  names, each as an item with its method (examine, interview, test), its origin and the request it came in
-  under.
+- `deals/bletchley/memo_lists.yaml`, `options.yaml`, `questions.yaml`: the lists the memo prints outside
+  the register, the options it compares for a finding, and the open questions for management.
 - `schema/`: a JSON Schema for each file.
-- `docs/evidence-model.md`: which fields the evidence follows from OSCAL assessment results and CycloneDX
-  declarations, what SARIF is used for, and what none of them has.
-- `tools/check.py`: validates the records against the schemas, rebuilds ratings, costs, totals, the price
-  bridge and the lists, and reports each value that differs from what the memo states.
+- `tools/check.py` and `tools/evidence.py`: validate the records, run the hard and soft checks of the
+  case's set, rebuild what the memo derives, and report what differs.
+- `tests/`: each hard check fails on a record broken for it, and a small dispute case, with real files, a
+  custody chain and a token from a throwaway time-stamping authority, passes the stricter set.
 
 ```
 pip install -r requirements.txt
 python tools/check.py deals/bletchley
+python -m pytest tests
 ```
 
-The check exits with 1 when a record does not fit its schema or a rebuilt value differs, and runs on
-every push.
+The check exits with 1 when a record does not fit its schema, a hard check fails or a rebuilt value
+differs, and runs on every push. Notes never fail it.
 
 ## What the check rebuilds
 
@@ -53,9 +63,9 @@ every push.
 | the routes of each finding | the lists before signing, conditions to close, seller's covenants, specific indemnities |
 | the findings marked for the first 100 days | the engineers those days take |
 | engineers × months × rate of each option | the one-off cost of each option, and the finding's own cost for the recommended one |
-| the evidence items of each finding | the sources the memo prints in brackets for it |
-| the findings marked as found by the second channel, or preliminary for the legal DD | the two lists on page 9 |
-| the evidence and counter-evidence of each claim | its status: observed, contradicted or not verified |
+| the sources each finding rests on | the sources the memo prints in brackets for it |
+| the findings found by the second channel, or awaiting the legal DD | the two lists on page 9 |
+| the uses aimed at each claim that may count (pass or degrade) | its status: observed, contradicted, disputed or not verified |
 
 It also requires every finding named in a list, an option, a claim or a question to be in the register.
 
@@ -63,25 +73,40 @@ It also requires every finding named in a list, an option, a claim or a question
 
 Checked against the red-flag memo v0.9: 68 values rebuild to what the memo states, the evidence of all 20
 findings matches the sources printed for them, the two lists on page 9 rebuild, and so does the status of
-each of the five tested claims on page 7.
+each of the five tested claims on page 7. No hard check fails.
 
 The first run found one difference. The list of specific indemnities on page 7 of v0.9 names F7 and F17,
 and their rows in the register carried no SPA route. The register here has the route on both rows; the
 memo's own register gets the same correction in its next version.
 
-The evidence layer leaves notes for the memo's next version. Five sources that findings name are in no row
-of the request table on page 9: CI data (F4), an on-call log (F3), product analytics (F11), status history
-(F9) and the feature-flag service (S1). F1, F2 and F11 print "logs" as a source, which names no single log.
-The claim "AI-written, human-verified KIIS" is contradicted by prompt logs, and F11, its finding, names them
-only as "logs".
+The memo prints no pages, revisions, times or quoted lines. The excerpts, acts and uses here are written
+for the sample, to agree with what the memo states, and the times of fieldwork are dated in November 2026
+to fit "as reviewed, December 2026". The sample has no files, so its carriers have no hashes; the check
+says so in a note.
 
-Not here yet: the claims outside the AI register, an export to OSCAL or CycloneDX, and the generator that
-writes the memo from the records.
+The notes are for the memo's next version:
+
+- The claim "An AI autopilot invests for you" is refuted by the auction-engine code (bidding/autopilot.py
+  at 7c2d91e, and a search of the whole revision for any model library or inference call), not by the bid
+  logs: the 41 self-outbids fit a bad rule and a bad model alike. F14, its finding, does not name the code.
+- The claim "AI-written, human-verified KIIS" rests on prompt logs, and F11 names them only as "logs";
+  F1, F2 and F11 print "logs" as a source, which names no single log.
+- Five sources that findings name are in no row of the request table on page 9: CI data (F4), an on-call
+  log (F3), product analytics (F11), status history (F9) and the feature-flag service (S1). The flag
+  service was read live, and no moment is recorded.
+- Six interviews are recorded as one source, and the replay of March's peak was run by the seller's own
+  engineers: work with a performer, not the examiner's own observation.
+- F8 goes into the price while it awaits the legal DD.
+- The excerpts against three claims come from one source each (the data room, the prompt logs, the code)
+  and count as one.
+
+Not here yet: the claims outside the AI register, RFC 3161 tokens in the deal set, an export to OSCAL,
+CASE/UCO or PROV-O, and the generator that writes the memo from the records.
 
 ## Licences
 
-- **The schemas and the check** (`schema/`, `tools/`) are under the [Apache License 2.0](LICENSE): use them
-  for your own deals.
+- **The schemas, the checks and the tests** (`schema/`, `tools/`, `tests/`) are under the
+  [Apache License 2.0](LICENSE): use them for your own deals and disputes.
 - **The records of Project Bletchley** (`deals/bletchley/`) are the sample memo as data, © 2026 Anastasia
   Bobeleva, under [CC BY-NC-ND 4.0](LICENSES/CC-BY-NC-ND-4.0.txt), the same licence as the memo itself.
 

@@ -1,73 +1,151 @@
-# Evidence: what tabla takes from CycloneDX, OSCAL and SARIF
+# The evidence model
 
-Read on 17 December 2026, schemas only: CycloneDX 1.7.2 (`schema/bom-1.7.schema.json`, the `declarations`
-object), OSCAL v1.2.3 (`src/metaschema/oscal_assessment-common_metaschema.xml` and
-`oscal_assessment-results_metaschema.xml`), SARIF 2.1.0 (`sarif-schema-2.1.0.json`). The prose
-specifications were not read.
+A reference to evidence has to be reopened by someone else and disputed by the other side. tabla keeps
+eight kinds of record for that, and checks them under one of two sets: **deal**, for technical due
+diligence, and **dispute**, for evidence that may go to court. The records are the same in both; what
+fails the check differs.
 
-## What each one records
+The model draws on the FPF Library (snapshot of 17 December 2026, commit 234a2d8 of ailev/FPF), the addressing
+that archives and libraries use, and the rules courts and forensic regulators set for exhibits and expert
+reports. The sources are listed at the end. No lawyer or forensic examiner has reviewed it.
 
-- **CycloneDX declarations**: claims an organisation makes about a target, the evidence and counter-evidence
-  for each, and an assessor's attestation that maps claims to requirements with a conformance score and a
-  confidence score.
-- **OSCAL assessment results**: an assessor's observations (by which method, on what evidence, collected
-  when), findings against control objectives, and risks with a characterisation (likelihood, impact) and
-  remediations.
-- **SARIF**: the output of one run of an analysis tool: results with a rule, a level, a kind and a location.
+## Eight kinds of record
 
-None of the three has a deal in it: no price, no route into the purchase agreement, no cost of a fix in
-engineer-months. None records the request side of fieldwork: what was asked for and not received.
+| Record | File | Required | When needed |
+| --- | --- | --- | --- |
+| Actor (`P`) | `evidence.yaml` | name; kind: person, group, company, system, tool, model | side, role |
+| Carrier (`C`) | `evidence.yaml` | kind: file, folder, repository, paper, live_system, record; media type and sha256 for a file; from whom, by which route, when and by whom it was obtained; original, or derived and from what; access | the file in the case, part of what, who made it, who holds a closed original and how the other side gets it, the moment a live system was looked at |
+| Source (`E`) | `evidence.yaml` | what it is; its edition or the moment it describes; the carriers that carry it | what it is about, how many conversations it records |
+| Act (`T`) | `acts.yaml` | kind: said, wrote, approved, issued, did, probed, refused; who; when, or that it is unknown; where it is recorded; established, or a candidate known only from its record | to whom, by which channel, about what; for a probe, the rivals it tells apart, when they were declared and what each predicts |
+| Excerpt (`X`) | `excerpts.yaml` | carrier, source, the address inside the carrier, the text word for word | translation and who made it, who transcribed it |
+| Claim (`K`) | `claims.yaml` | text, kind (state, forecast, count), the act it is made in, the excerpt where it stands | the findings it bears on, what the report prints against it |
+| Finding (`F`, `S`) | `findings.yaml` | title, kind (observation, analysis, version, evaluation, categorical), author, routes into the deal | rivals, the two propositions of an evaluation, reliance while another workstream has yet to confirm it |
+| Use (`U`) | `uses.yaml` | excerpt, target (a claim or a finding), polarity (supports, refutes, limits, neutral), one sentence on what it shows, who recorded it and when; a disposition where it supports or refutes a claim or bears on a finding that goes into the price | scope, window, limit, the live alternative, why an absence would have left a trace |
 
-## Field by field
+Requests (`R`) and carrier events (`V`) complete it. Events follow the PREMIS event types: ingestion,
+message digest calculation, fixity check, replication, redaction, transfer, capture; each has who,
+when, the tool and the outcome. `case.yaml` says which set applies, whether the case is a fictional
+sample, whether its folder is public, the zone its dates are read in, and the date of the conclusions.
+
+There is no record of "a piece of evidence" that stands for everything at once. FPF keeps apart the
+carrier, what it holds, the act that made it, and what a use of it shows (A.2.4, A.2.9, A.10); archives
+do the same with the item, the work and the instantiation (RiC-CM, IFLA LRM). A use is never a generic
+"proves" edge (A.10:4.4): it says which way it points and what exactly it shows.
+
+The disposition is FPF's reliance disposition (A.10): pass, degrade, abstain, reopen, evidence-needed,
+assurance-needed, blocked-current-use. A finding that waits for another workstream carries a reliance:
+what may be done with it now, to name it and to price it, and what it awaits.
+
+## Addresses
+
+An excerpt's `at` follows the W3C Web Annotation selectors: a page, a path with lines at a revision (what
+a SWHID records for code, ISO/IEC 18670), a sheet and rows, a query, a media time range, an image region
+(IIIF `xywh`), a message id, a quote with its prefix and suffix, or a search: tool, scope, patterns.
+`whole: true` addresses the carrier itself, and is allowed only for a use about the carrier.
+
+## Times
+
+A time is written as precisely as it is known: `2026`, `2026-11`, `2026-11-06`, or a time of day with its
+zone, `2026-11-06T11:20+01:00`. A time of day without a zone is refused. Dates are read in the zone
+`case.yaml` names; without one, a date may be in any zone. Two times conflict only when one lies wholly
+before the other, so an imprecise time never fails a check it might pass.
+
+## The status of a claim
+
+Only uses with the disposition pass or degrade count. Supports and refutes are first told apart by
+scope. Within one scope, both make the claim **disputed**; otherwise a refuted scope makes it
+**contradicted**, a supported one **observed**, and none leaves it **not verified**. Several excerpts of
+one source count as one (C.2.2:4.3), and the check says so.
+
+## Checks
+
+### Hard, in both sets
+
+1. Every use has an excerpt with an address and its text. The whole carrier is an address only for a use
+   about the carrier.
+2. Every use has a polarity and one sentence on what it shows. A use that supports or refutes a claim, or
+   bears on a finding that goes into the price, has a disposition.
+3. Every file has a sha256, and a file kept in the case hashes to it. A fictional sample has no files; the
+   check skips hashes and says so in a note.
+4. A derived carrier names what it was made from: another carrier, the system it was exported from, the
+   act it records, or none, with the reason. A record made from something else names who made it.
+5. Known times do not contradict each other: a derived carrier is not older than what it was made from,
+   a record not older than the act it records, a use not older than the carrier it reads, a probe not
+   older than the declaration of its rivals, and nothing a conclusion rests on is later than the
+   conclusion (`concluded_at`). A use with a window reads a source that describes that window.
+6. A claim's status is rebuilt by the rule above and compared with what the report prints.
+7. A carrier a model wrote is never the excerpt of a use that supports or refutes: it says where to look.
+   A use is recorded, and a finding signed, by a person; `drafted_by` names the model.
+8. In a public case, a confidential, privileged or personal carrier keeps no file unless it is redacted,
+   and names who holds the original and how the other side gets it.
+9. A conclusion from absence rests on a search with its tool and scope, and says why what was searched
+   for would have left a trace there (RMP.11:4.4). A search that found nothing cannot support or refute
+   without it.
+
+Every id a record names must exist, and an excerpt's carrier must carry its source, or be part of one
+that does.
+
+### Soft: notes for the next version of the report
+
+- A live system with no moment it was looked at, or looked at too long before the conclusions (G.11).
+- A source that came in under no request.
+- A pass on evidence that moves the price, with no live alternative named.
+- Several conversations recorded as one source; a joint statement is allowed (A.2.9:4.5).
+- A source printed vaguely ("logs").
+- A version that goes into the price without two propositions weighed.
+- A finding that goes into the price while it awaits another workstream.
+- A probe run by a party: work with a performer, not our own observation (C.26.1).
+- A claim that rests on a source its findings do not name.
+
+### Dispute: added hard checks
+
+| | Rule | Where it comes from |
+| --- | --- | --- |
+| D1 | Every file is in the case under `data/`, hashed and listed in the BagIt manifest; no file in the case goes unregistered | FRE 902(14); BagIt, RFC 8493 |
+| D2 | Each carrier's events start with intake, and no event is made by anyone who did not hold the carrier then; how it came to be what was taken in (`before_intake`) is said | ACPO principles 1 and 3; ISO/IEC 27037 |
+| D3 | The hash is taken at intake and checked again after intake and before each use | FRE 902(14), the certificate of a qualified person under 902(11) or (12) |
+| D4 | An RFC 3161 time-stamp token over the manifest, using sha256; verified against the authority's certificate when it is given | RFC 3161 |
+| D5 | Every tool that made a carrier, ran a probe, a search or a hash check names its version | ISO/IEC 27037 5.3 and 27042: repeatability and reproducibility |
+| D6 | Every evaluation weighs two propositions (the schema enforces it in both sets) | FSR-GUI-0004; ISO 21043-4 |
+| D7 | The case does not sit in a git repository that has a remote, and nothing derived from a privileged carrier is less closed than it | Legal professional privilege |
+
+A dispute case is never a sample and never public. The method of analysis itself is a matter for
+ISO/IEC 27041 and 27042; ISO/IEC 27037 covers only collection and preservation.
+
+## What tabla takes from CycloneDX, OSCAL and SARIF
+
+Read on 17 December 2026, schemas only: CycloneDX 1.7.2 (`declarations`), OSCAL v1.2.3 (assessment
+common and assessment results), SARIF 2.1.0. None of the three has a deal in it: no price, no route into
+the purchase agreement, no cost of a fix in engineer-months, and none records what was asked for and not
+received.
 
 | tabla | CycloneDX 1.7 declarations | OSCAL 1.2.3 assessment results | SARIF 2.1.0 |
 | --- | --- | --- | --- |
-| request: requested, received, not received | none | none (the assessment plan has subjects and tasks, not receipts) | none |
-| evidence item | `evidence`: bom-ref, description, data contents url, created, expires, author, reviewer | `observation.relevant-evidence`: href, description; `observation.collected`, `expires` | the SARIF file of a run |
-| method: examine, interview, test | none | `observation.methods`: EXAMINE, INTERVIEW, TEST, UNKNOWN | `invocation` of a tool |
-| origin: seller, seller at our request, public | `evidence.author`; `assessors.thirdParty` | `origin.actors`: party, tool, assessment-platform | `tool.driver` |
-| observation kept apart from judgement | `claims.predicate` and `reasoning` | `observation`, then `finding`, then `risk.statement` | `result.message` |
-| severity and likelihood, giving the rating | none | `risk.characterizations` facets: likelihood, impact, severity | `result.level` |
-| confidence: High, Medium, Low | attestation `confidence.score` from 0 to 1, with a rationale | none | none |
-| claim status: observed, contradicted, not verified | the claim's `evidence` against its `counterEvidence`; attestation `conformance` | `finding.target.status.state`: satisfied, not-satisfied | `result.kind`: pass, fail, review, open, notApplicable, informational |
-| channel: unclaimed | none | `observation.types`: discovery | none |
-| deal routes and the cost of the fix | `claims.mitigationStrategies`: references to evidence, no cost | `risk.remediations`: lifecycle (recommendation, planned, completed), required assets, tasks; `deadline` | `result.fixes` |
-| preliminary, waiting for another workstream | none | `risk.status`: investigating, deviation-requested and others | `suppressions.status`: underReview |
+| request: requested, received, not received | none | none | none |
+| source and its carriers | `evidence`: description, data contents url, created, expires, author | `observation.relevant-evidence`: href; `collected`, `expires` | the SARIF file of a run |
+| method: examine, interview, test | none | `observation.methods` | `invocation` |
+| actor and its side | `evidence.author`; `assessors.thirdParty` | `origin.actors`: party, tool, assessment-platform | `tool.driver` |
+| use: polarity and what it shows | the claim's `evidence` against its `counterEvidence` | `observation`, then `finding` | `result.message` |
+| claim status | attestation `conformance` | `finding.target.status.state` | `result.kind` |
+| disposition and reliance | none | `risk.status` | `suppressions.status` |
+| routes and the cost of the fix | `claims.mitigationStrategies` | `risk.remediations` | `result.fixes` |
 
-## What tabla takes
-
-1. From OSCAL: the observation kept apart from the finding and the risk, as the memo's register already does
-   (observation with its sources, then judgement); its three methods, in lower case; `collected` and
-   `expires` on an evidence item, optional because the sample memo carries no dates; `href` as in
-   `relevant-evidence`. A finding of the unclaimed channel is what OSCAL calls an observation of type
-   `discovery`.
-2. From CycloneDX, for the claims register: an observed claim points at its evidence, a contradicted one at
-   counter-evidence, and the claim names the item it is made in (CycloneDX keeps the claim's target apart;
-   here the source is the seller's document). The check rebuilds each claim's status from these lists, and
-   a claim may cite only items its findings rest on. `author` and `reviewer` on an evidence item when a deal
-   has more than one examiner.
-3. From SARIF: nothing in the records. The output of a tool run is one evidence item whose `href` is the SARIF
-   file; the tool's name, version and command line stay in that file.
-4. tabla's own: the requests with what was not received, every printed source traced to items, and the deal.
+The output of a tool run is a carrier whose file is the SARIF log; the tool and its version stay in it.
 
 ## Not taken
 
-- Scores from 0 to 1 for confidence and conformance: the memo states High, Medium or Low, and a decimal
-  would claim a precision the fieldwork does not have.
-- UUIDs: short ids (F1, E12, R3) are what the memo prints and what people cite.
-- Export: an OSCAL assessment-results file or a CycloneDX declarations object can be written from the
-  records. Not written yet.
+- A universal taxonomy of evidence types. In FPF a type of evidence is a hint at what to look for, not a
+  kind of object (A.2.4:4.5); the media is the carrier's media type, the origin its `obtained`.
+- Decimal confidence or conformance scores: they claim a precision the fieldwork does not have.
+- UUIDs: short ids are what reports print and people cite.
+- Not yet: RFC 3161 tokens in the deal set, signed WACZ for web pages, PDF signature, DKIM and C2PA
+  checks, OCFL storage, and export to OSCAL, CASE/UCO and W3C PROV-O.
 
-## What the check does with evidence
+## Sources
 
-- Every finding names at least one evidence item, and every item it names exists.
-- Every source the memo prints in brackets for a finding is traced to items, and those items must equal the
-  finding's evidence list. Words that name no single item ("logs") and references inside the memo ("claims
-  register") are declared in `evidence.yaml` and reported as notes.
-- Every item came in under a row of the memo's request table, or is public, or carries a `gap` that says
-  why no row covers it. Gaps are reported as notes.
-- The list of second-channel findings and the list of findings preliminary for the legal DD, both on page 9,
-  are rebuilt from the records.
-- A claim's status is rebuilt: counter-evidence makes it contradicted, evidence alone observed, neither not
-  verified. Every item a claim cites must be in the evidence of its findings; where a finding prints a vague
-  word, a claim may read it as one item, and the check reports that reading as a note.
+- FPF Library, https://fpf.tools: A.2.4, A.2.9, A.10, B.5.2, C.2.2, C.26.1, G.11, RMP.5, RMP.11.
+- W3C Web Annotation Data Model; IIIF Image and Presentation APIs; SWHID, ISO/IEC 18670:2025; BagIt,
+  RFC 8493; PREMIS 3.0; RiC-CM 1.0; IFLA LRM.
+- Federal Rules of Evidence 901, 902(11)–(14) and 702; ACPO Good Practice Guide for Digital Evidence;
+  ISO/IEC 27037:2012, 27041 and 27042; UK Forensic Science Regulator, FSR-GUI-0004; ISO 21043-4 and -5;
+  CASE/UCO; RFC 3161.
