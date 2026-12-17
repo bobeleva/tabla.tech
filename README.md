@@ -53,6 +53,11 @@ Not here yet: the evidence layer (what was requested and received, the source of
 the claims register, the options per finding, the open questions, and the generator that writes the
 memo from the records.
 
-## Licence
+## Licences
 
-Apache-2.0.
+- **The schemas and the check** (`schema/`, `tools/`) are under the [Apache License 2.0](LICENSE): use them
+  for your own deals.
+- **The records of Project Bletchley** (`deals/bletchley/`) are the sample memo as data, © 2026 Anastasia
+  Bobeleva, under [CC BY-NC-ND 4.0](LICENSES/CC-BY-NC-ND-4.0.txt), the same licence as the memo itself.
+
+`REUSE.toml` says which licence covers which file.

@@ -1,0 +1,13 @@
+version = 1
+
+# The records of each deal are the memo as data and carry the memo's licence.
+[[annotations]]
+path = "deals/**"
+SPDX-FileCopyrightText = "2026 Anastasia Bobeleva"
+SPDX-License-Identifier = "CC-BY-NC-ND-4.0"
+
+# The schemas, the check and everything else that is not a deal.
+[[annotations]]
+path = ["schema/**", "tools/**", ".github/**", "README.md", "REUSE.toml", "requirements.txt", "LICENSE"]
+SPDX-FileCopyrightText = "2026 Anastasia Bobeleva"
+SPDX-License-Identifier = "Apache-2.0"
