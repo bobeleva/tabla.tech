@@ -17,8 +17,8 @@ The one deal here, Project Bletchley, is the sample red-flag memo published at
   value creation levers.
 - `deals/bletchley/memo_lists.yaml`: the lists the memo prints outside the register.
 - `deals/bletchley/options.yaml`: the options the memo compares for a finding, each costed by the same rule.
-- `deals/bletchley/claims.yaml`: the claims register, what the seller's documents say against primary
-  evidence, each claim ending as observed, contradicted or not verified.
+- `deals/bletchley/claims.yaml`: the AI claims register the memo prints, what the seller's documents say
+  against primary evidence, each claim ending as observed, contradicted or not verified.
 - `deals/bletchley/questions.yaml`: the open questions for management.
 - `schema/`: a JSON Schema for each file.
 - `tools/check.py`: validates the records against the schemas, rebuilds ratings, costs, totals, the price
@@ -56,8 +56,8 @@ The first run found one difference. The list of specific indemnities on page 7 o
 and their rows in the register carried no SPA route. The register here has the route on both rows; the
 memo's own register gets the same correction in its next version.
 
-Not here yet: the evidence layer (what was requested and received, the source of each observation) and
-the generator that writes the memo from the records.
+Not here yet: the evidence layer (what was requested and received, the source of each observation), the
+claims outside the AI register, and the generator that writes the memo from the records.
 
 ## Licences
 
