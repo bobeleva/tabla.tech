@@ -4,3 +4,5 @@ conditions_to_close: [F10, F7, F3]                # page 1
 sellers_covenants_before_close: [F2, F16, S1, F17, F8, F11, F10, F15, F6]   # page 1
 spa_specific_indemnities: [F10, F11, F15, F7, F8, F13, F17, F18]            # page 7
 engineers_first_100_days: [F1, F2, F3, F4, F5, F7, F8, F9, F13, F14, F16]   # page 7
+second_channel: [F2, F3, F6, F15, F17]                            # page 9, method
+preliminary_for_legal_dd: [F7, F8, F10, F11, F13, F15, F18]       # page 9, out of scope

@@ -12,7 +12,7 @@
     },
     "finding": {
       "type": "object",
-      "required": ["id", "area", "title", "severity", "likelihood", "confidence", "routes", "stated"],
+      "required": ["id", "area", "title", "severity", "likelihood", "confidence", "routes", "evidence", "stated"],
       "additionalProperties": false,
       "properties": {
         "id": {"type": "string", "pattern": "^[A-Z][0-9]+$"},
@@ -55,6 +55,14 @@
                              "spa_indemnity", "spa_warranty", "plan_100_days", "legal_dd"]}
         },
         "first_100_days": {"type": "boolean", "description": "The fix takes engineers in the first 100 days after close."},
+        "channel": {
+          "description": "unclaimed: found by looking for what nobody claimed, not by checking a claim of the seller.",
+          "enum": ["unclaimed"]
+        },
+        "evidence": {
+          "description": "The items in evidence.yaml the finding rests on; the check rebuilds this list from the sources the memo prints.",
+          "type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^E[0-9]+$"}
+        },
         "stated": {
           "description": "What the memo prints for this finding, in millions of the deal currency.",
           "type": "object", "required": ["rating"], "additionalProperties": false,
@@ -62,7 +70,11 @@
             "rating": {"enum": ["Green", "Amber", "Red"]},
             "one_off": {"$ref": "#/$defs/range"},
             "run_rate_cost": {"$ref": "#/$defs/range"},
-            "run_rate_saving": {"$ref": "#/$defs/range"}
+            "run_rate_saving": {"$ref": "#/$defs/range"},
+            "sources": {
+              "description": "Each list of sources the memo prints in brackets for this finding, word for word.",
+              "type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}
+            }
           }
         }
       }

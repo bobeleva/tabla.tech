@@ -1,6 +1,8 @@
 # Findings register of Project Bletchley, as data. Memo pages 4 to 6.
 # cost.staffing is [engineers low, high] x [months low, high]; cost.external and run_rate are EUR.
 # stated.* is what the memo prints; tools/check.py rebuilds it from the rest.
+# evidence: items of evidence.yaml; stated.sources: each bracketed list of sources the memo prints, word for word.
+# channel: unclaimed when the second channel found it (page 9: what nobody claimed).
 # routes: price, before_signing, before_close, condition_to_close, earn_out,
 #         spa_indemnity, spa_warranty, plan_100_days, legal_dd
 - id: F1
@@ -12,7 +14,8 @@
   cost: {staffing: {engineers: [6, 8], months: [6, 9]}}
   routes: [price, plan_100_days]
   first_100_days: true
-  stated: {rating: Red, one_off: [0.29, 0.58]}
+  evidence: [E1, E2, E7, E24]
+  stated: {rating: Red, one_off: [0.29, 0.58], sources: ["code, product documents", "code, product documents, logs, support tickets"]}
 - id: F2
   area: Live core
   title: Reactions and prices share one channel
@@ -22,7 +25,9 @@
   cost: {staffing: {engineers: [3, 4], months: [3, 4]}}
   routes: [before_close, plan_100_days]
   first_100_days: true
-  stated: {rating: Red, one_off: [0.07, 0.13]}
+  channel: unclaimed
+  evidence: [E1, E2, E4, E22, E27, E31, E39]
+  stated: {rating: Red, one_off: [0.07, 0.13], sources: ["incident reports, logs, auction-engine code; replay run by the seller's engineers at our request", "cloud invoices, warehouse export, dependency manifests of all nine repositories, auction-engine and payments code"]}
 - id: F3
   area: Team and key people
   title: Two engineers hold the auction engine
@@ -32,7 +37,9 @@
   cost: {staffing: {engineers: [2, 2], months: [4, 6]}, external: [80000, 120000]}
   routes: [before_signing, condition_to_close]
   first_100_days: true
-  stated: {rating: Red, one_off: [0.14, 0.22]}
+  channel: unclaimed
+  evidence: [E3, E34, E38]
+  stated: {rating: Red, one_off: [0.14, 0.22], sources: ["repository history, on-call log, interviews"]}
 - id: F4
   area: Path to production
   title: One release a week, one approver
@@ -43,7 +50,8 @@
   run_rate: {hires: [6, 9], managers: 2}
   routes: [plan_100_days]
   first_100_days: true
-  stated: {rating: Amber, one_off: [0.03, 0.07], run_rate_cost: [0.63, 0.92]}
+  evidence: [E21, E22, E33]
+  stated: {rating: Amber, one_off: [0.03, 0.07], run_rate_cost: [0.63, 0.92], sources: ["CI data, change calendar, incident log"]}
 - id: F5
   area: Quality and data integrity
   title: The cap-table job is not idempotent
@@ -53,7 +61,8 @@
   cost: {staffing: {engineers: [2, 3], months: [2, 2]}}
   routes: [before_signing, spa_warranty, plan_100_days]
   first_100_days: true
-  stated: {rating: Amber, one_off: [0.03, 0.05]}
+  evidence: [E6, E22]
+  stated: {rating: Amber, one_off: [0.03, 0.05], sources: ["incident log, data room"]}
 - id: F6
   area: Technology licences and IP
   title: Confetti under a personal-use licence
@@ -62,7 +71,9 @@
   confidence: High
   cost: {staffing: {engineers: [1, 1], months: [1, 1]}}
   routes: [before_close, plan_100_days]
-  stated: {rating: Amber, one_off: [0.01, 0.01]}
+  channel: unclaimed
+  evidence: [E4, E12, E13]
+  stated: {rating: Amber, one_off: [0.01, 0.01], sources: ["purchase invoice, manifests, contract summaries"]}
 - id: F7
   area: Client money ledger
   title: Client money sits on the company's own account
@@ -74,7 +85,8 @@
   run_rate: {saving: [60000, 90000]}
   routes: [before_signing, condition_to_close, spa_indemnity, plan_100_days]
   first_100_days: true
-  stated: {rating: Red, one_off: [0.07, 0.13], run_rate_saving: [0.06, 0.09]}
+  evidence: [E2, E15, E38]
+  stated: {rating: Red, one_off: [0.07, 0.13], run_rate_saving: [0.06, 0.09], sources: ["finance team, payments repository, bank statements"]}
 - id: F8
   area: AI claims and support
   title: An undisclosed chatbot signs as a former officer
@@ -85,7 +97,8 @@
   cost: {staffing: {engineers: [1, 2], months: [1, 2]}}
   routes: [price, before_close, spa_indemnity, plan_100_days]
   first_100_days: true
-  stated: {rating: Red, one_off: [0.01, 0.03]}
+  evidence: [E6, E9, E24, E25]
+  stated: {rating: Red, one_off: [0.01, 0.03], sources: ["documents, support and prompt logs, org chart; claims register"]}
 - id: F9
   area: Enterprise readiness
   title: Broker pilots run on the consumer stack
@@ -95,7 +108,8 @@
   cost: {staffing: {engineers: [4, 5], months: [5, 6]}}
   routes: [plan_100_days]
   first_100_days: true
-  stated: {rating: Amber, one_off: [0.16, 0.24]}
+  evidence: [E36]
+  stated: {rating: Amber, one_off: [0.16, 0.24], sources: ["status history"]}
 - id: F10
   area: Licence perimeter
   title: Secondaries and token sales sit outside the licence
@@ -105,7 +119,8 @@
   preliminary: {confirmed_by: legal DD}
   cost: {staffing: {engineers: [3, 4], months: [3, 4]}}
   routes: [condition_to_close, earn_out, before_close, spa_indemnity]
-  stated: {rating: Red, one_off: [0.07, 0.13]}
+  evidence: [E1, E8, E15]
+  stated: {rating: Red, one_off: [0.07, 0.13], sources: ["product flows, bank statements, auction-engine code"]}
 - id: F11
   area: Investor protection
   title: Investor protection is off by default
@@ -115,7 +130,8 @@
   preliminary: {confirmed_by: legal DD}
   cost: {staffing: {engineers: [2, 3], months: [2, 2]}}   # option A; option B is costed in F1
   routes: [before_close, spa_indemnity]
-  stated: {rating: Red, one_off: [0.03, 0.05]}
+  evidence: [E35]
+  stated: {rating: Red, one_off: [0.03, 0.05], sources: ["product analytics", "logs, product analytics"]}
 - id: F12
   area: Leadership
   title: Four managers for 120 engineers, no compliance function
@@ -124,7 +140,8 @@
   confidence: Medium
   run_rate: {cost: [150000, 250000]}   # one hire, market estimate
   routes: [plan_100_days]
-  stated: {rating: Amber, run_rate_cost: [0.15, 0.25]}
+  evidence: [E9, E10, E38]
+  stated: {rating: Amber, run_rate_cost: [0.15, 0.25], sources: ["interviews, org chart, runbook"]}
 - id: F13
   area: Operational resilience
   title: The DORA register lists 3 of 47 ICT vendors
@@ -135,7 +152,8 @@
   cost: {staffing: {engineers: [1, 2], months: [1, 2]}}
   routes: [plan_100_days, spa_indemnity]
   first_100_days: true
-  stated: {rating: Amber, one_off: [0.01, 0.03]}
+  evidence: [E11, E14]
+  stated: {rating: Amber, one_off: [0.01, 0.03], sources: ["register, invoices"]}
 - id: F14
   area: Market integrity
   title: One investor can bid against himself
@@ -145,7 +163,8 @@
   cost: {staffing: {engineers: [1, 2], months: [1, 2]}}
   routes: [plan_100_days]
   first_100_days: true
-  stated: {rating: Amber, one_off: [0.01, 0.03]}
+  evidence: [E23, E24]
+  stated: {rating: Amber, one_off: [0.01, 0.03], sources: ["bid logs, user agents, support logs"]}
 - id: F15
   area: Personal data
   title: Borrower data goes to every bidder
@@ -155,7 +174,9 @@
   preliminary: {confirmed_by: legal DD}
   cost: {staffing: {engineers: [1, 2], months: [2, 2]}}
   routes: [before_close, spa_indemnity]
-  stated: {rating: Red, one_off: [0.02, 0.03]}
+  channel: unclaimed
+  evidence: [E26]
+  stated: {rating: Red, one_off: [0.02, 0.03], sources: ["data-room logs"]}
 - id: F16
   area: Quality and release gates
   title: Nothing automated exercises a lot's close
@@ -165,7 +186,8 @@
   cost: {staffing: {engineers: [3, 4], months: [3, 4]}}
   routes: [before_close, plan_100_days]
   first_100_days: true
-  stated: {rating: Amber, one_off: [0.07, 0.13]}
+  evidence: [E5, E22, E24]
+  stated: {rating: Amber, one_off: [0.07, 0.13], sources: ["CI configuration and tests of the two repositories read, incident log, support tickets"]}
 - id: F17
   area: Recovery and single vendors
   title: No restore on record, five single vendors
@@ -175,7 +197,9 @@
   cost: {external: [100000, 200000]}   # market estimate
   run_rate: {cost: [20000, 40000]}
   routes: [before_signing, before_close, spa_indemnity, plan_100_days]
-  stated: {rating: Amber, one_off: [0.10, 0.20], run_rate_cost: [0.02, 0.04]}
+  channel: unclaimed
+  evidence: [E12, E22, E29, E30]
+  stated: {rating: Amber, one_off: [0.10, 0.20], run_rate_cost: [0.02, 0.04], sources: ["backup configuration, IAM export, incident log, contract summaries"]}
 - id: F18
   area: Own offer on own platform
   title: The company raised money for itself on its own platform
@@ -184,7 +208,8 @@
   confidence: High
   preliminary: {confirmed_by: legal DD}
   routes: [legal_dd, spa_indemnity, before_signing]
-  stated: {rating: Amber}
+  evidence: [E16, E17, E18]
+  stated: {rating: Amber, sources: ["offer page, share register, nominee records"]}
 - id: S1
   area: Access and secrets
   title: A deploy key can delete production and its backups
@@ -193,7 +218,8 @@
   confidence: High
   cost: {staffing: {engineers: [1, 2], months: [1, 1]}}
   routes: [before_close]
-  stated: {rating: Red, one_off: [0.01, 0.02]}
+  evidence: [E29, E30, E31, E32, E37, E38]
+  stated: {rating: Red, one_off: [0.01, 0.02], sources: ["IAM export, backup configuration, cloud audit log, interview", "IAM export, warehouse grants, flag service"]}
 - id: S2
   area: Security testing
   title: Last penetration test 18 months ago, nine findings open
@@ -204,4 +230,5 @@
   cost: {external: [30000, 50000]}
   run_rate: {cost: [40000, 80000]}
   routes: [before_signing, plan_100_days]
-  stated: {rating: Amber, one_off: [0.03, 0.05], run_rate_cost: [0.04, 0.08]}
+  evidence: [E19, E20, E40, E41, E42]
+  stated: {rating: Amber, one_off: [0.03, 0.05], run_rate_cost: [0.04, 0.08], sources: ["test report, tracker; certificate logs, DNS, store builds"]}

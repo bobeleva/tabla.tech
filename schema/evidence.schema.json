@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Evidence",
+  "description": "What was requested and received, and every source a finding names, each traced to a request or to a public origin. Field names follow OSCAL assessment results and CycloneDX declarations where they have one; see docs/evidence-model.md.",
+  "type": "object",
+  "required": ["requests", "items"],
+  "additionalProperties": false,
+  "properties": {
+    "requests": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "required": ["id", "area", "requested", "received"], "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "pattern": "^R[0-9]+$"},
+          "area": {"type": "string", "minLength": 1},
+          "requested": {"type": "string", "minLength": 1},
+          "received": {"type": "string", "minLength": 1},
+          "not_received": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "items": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "method", "origin", "printed_as"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "pattern": "^E[0-9]+$"},
+          "name": {"type": "string", "minLength": 1},
+          "request": {"type": "string", "pattern": "^R[0-9]+$"},
+          "named": {"type": "boolean", "description": "The request's Received cell names the item."},
+          "gap": {"type": "string", "minLength": 1, "description": "Why no request covers the item."},
+          "method": {"enum": ["examine", "interview", "test"], "description": "OSCAL observation method, in lower case."},
+          "origin": {"enum": ["seller", "seller_at_our_request", "public"]},
+          "printed_as": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+          "href": {"type": "string", "description": "Where the item can be retrieved (OSCAL relevant-evidence href, CycloneDX evidence data url)."},
+          "collected": {"type": "string", "format": "date-time"},
+          "expires": {"type": "string", "format": "date-time"},
+          "note": {"type": "string", "minLength": 1}
+        },
+        "allOf": [
+          {"if": {"required": ["request"]}, "then": {"required": ["named"], "not": {"required": ["gap"]}}},
+          {"if": {"not": {"required": ["request"]}, "properties": {"origin": {"not": {"const": "public"}}}},
+           "then": {"required": ["gap"]}}
+        ]
+      }
+    },
+    "vague": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1},
+              "description": "Words printed as a source that name no single item."},
+    "references": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1},
+                   "description": "Words printed as a source that point inside the memo."}
+  }
+}

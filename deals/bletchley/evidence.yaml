@@ -1,0 +1,121 @@
+# Evidence of Project Bletchley, as data. Memo pages 3 to 6 and 9.
+# requests: the table "Requested · Received · Not received" on page 9.
+# items: every source a finding names in brackets, as one record each.
+#   request: the row of that table the item came in under; absent when no row covers it.
+#   named: true when the row's "Received" cell names the item; false when the item only falls
+#          under the row (a document among the 142, a file in the two repositories read).
+#   gap: why no row covers the item; required when request is absent and origin is not public.
+#   method: examine, interview or test (the OSCAL observation methods).
+#   origin: seller, seller_at_our_request or public.
+#   printed_as: the words the memo uses for the item inside a finding's brackets.
+# vague: words printed as a source that name no single item.
+# references: words printed as a source that point inside the memo, not at evidence.
+
+requests:
+  - id: R1
+    area: Code
+    requested: Read access to the nine repositories
+    received: Code of two (auction engine, payments); commit metadata and dependency manifests for all nine
+    not_received: Code of the other seven
+  - id: R2
+    area: Documents
+    requested: Data room; partner contracts
+    received: 142 documents; partner contracts in summary
+    not_received: Partner contracts in full
+  - id: R3
+    area: Logs and exports
+    requested: 12 months of production records
+    received: >-
+      Incident, bid, support and prompt logs; data-room logs; cloud invoices; payroll, IAM, backup and
+      warehouse exports; 90 days of cloud audit log
+    not_received: Production metrics below monthly level
+  - id: R4
+    area: People
+    requested: Interviews
+    received: "Six: CTO, VP of engineering, two engineering managers, head of finance, security lead"
+  - id: R5
+    area: Tests
+    requested: A replay of March's last 90 seconds
+    received: Run by the seller's engineers at our request, on one staging gateway pod
+
+items:
+  # Code
+  - {id: E1, name: Auction-engine code, request: R1, named: true, method: examine, origin: seller,
+     printed_as: [code, auction-engine code, auction-engine and payments code]}
+  - {id: E2, name: Payments code, request: R1, named: true, method: examine, origin: seller,
+     printed_as: [code, auction-engine and payments code, payments repository]}
+  - {id: E3, name: Commit metadata of all nine repositories, request: R1, named: true, method: examine, origin: seller,
+     printed_as: [repository history]}
+  - {id: E4, name: Dependency manifests of all nine repositories, request: R1, named: true, method: examine, origin: seller,
+     printed_as: [manifests, dependency manifests of all nine repositories]}
+  - {id: E5, name: CI configuration and tests of the two repositories read, request: R1, named: false, method: examine,
+     origin: seller, printed_as: [CI configuration and tests of the two repositories read]}
+  # Documents
+  - {id: E6, name: Data-room documents, request: R2, named: true, method: examine, origin: seller,
+     printed_as: [documents, data room]}
+  - {id: E7, name: Product documents, request: R2, named: false, method: examine, origin: seller,
+     printed_as: [product documents]}
+  - {id: E8, name: Product flows, request: R2, named: false, method: examine, origin: seller,
+     printed_as: [product flows]}
+  - {id: E9, name: Org chart, request: R2, named: false, method: examine, origin: seller, printed_as: [org chart]}
+  - {id: E10, name: The runbook, request: R2, named: false, method: examine, origin: seller, printed_as: [runbook]}
+  - {id: E11, name: DORA register of information, request: R2, named: false, method: examine, origin: seller,
+     printed_as: [register]}
+  - {id: E12, name: Partner contracts in summary, request: R2, named: true, method: examine, origin: seller,
+     printed_as: [contract summaries]}
+  - {id: E13, name: Purchase invoice of the confetti animation, request: R2, named: false, method: examine, origin: seller,
+     printed_as: [purchase invoice]}
+  - {id: E14, name: Accounts payable invoices, request: R2, named: false, method: examine, origin: seller,
+     printed_as: [invoices]}
+  - {id: E15, name: Bank statements, request: R2, named: false, method: examine, origin: seller,
+     printed_as: [bank statements]}
+  - {id: E16, name: The company's own offer page, request: R2, named: false, method: examine, origin: seller,
+     printed_as: [offer page]}
+  - {id: E17, name: Share register, request: R2, named: false, method: examine, origin: seller, printed_as: [share register]}
+  - {id: E18, name: Nominee records, request: R2, named: false, method: examine, origin: seller, printed_as: [nominee records]}
+  - {id: E19, name: Report of the last penetration test, request: R2, named: false, method: examine, origin: seller,
+     printed_as: [test report]}
+  - {id: E20, name: Tracker of the penetration test findings, request: R2, named: false, method: examine, origin: seller,
+     printed_as: [tracker]}
+  - {id: E21, name: Change calendar, request: R2, named: false, method: examine, origin: seller, printed_as: [change calendar]}
+  # Logs and exports
+  - {id: E22, name: Incident log, request: R3, named: true, method: examine, origin: seller,
+     printed_as: [incident log, incident reports]}
+  - {id: E23, name: Bid logs, request: R3, named: true, method: examine, origin: seller, printed_as: [bid logs, user agents]}
+  - {id: E24, name: Support logs and tickets, request: R3, named: true, method: examine, origin: seller,
+     printed_as: [support logs, support tickets, support and prompt logs]}
+  - {id: E25, name: Prompt logs, request: R3, named: true, method: examine, origin: seller,
+     printed_as: [support and prompt logs]}
+  - {id: E26, name: Data-room logs, request: R3, named: true, method: examine, origin: seller, printed_as: [data-room logs]}
+  - {id: E27, name: Cloud invoices, request: R3, named: true, method: examine, origin: seller, printed_as: [cloud invoices]}
+  - {id: E28, name: Payroll export, request: R3, named: true, method: examine, origin: seller, printed_as: [],
+     note: "No finding names it in brackets; the cost rule on page 9 rests on it"}
+  - {id: E29, name: IAM export, request: R3, named: true, method: examine, origin: seller, printed_as: [IAM export]}
+  - {id: E30, name: Backup configuration export, request: R3, named: true, method: examine, origin: seller,
+     printed_as: [backup configuration]}
+  - {id: E31, name: Warehouse export and grants, request: R3, named: true, method: examine, origin: seller,
+     printed_as: [warehouse export, warehouse grants]}
+  - {id: E32, name: 90 days of cloud audit log, request: R3, named: true, method: examine, origin: seller,
+     printed_as: [cloud audit log]}
+  - {id: E33, name: CI data, method: examine, origin: seller, printed_as: [CI data],
+     gap: "Releases, rollbacks and lead times; page 9 lists no CI history among the logs and exports received"}
+  - {id: E34, name: On-call log, method: examine, origin: seller, printed_as: [on-call log],
+     gap: "Page 9 lists incident, bid, support and prompt logs, not an on-call log"}
+  - {id: E35, name: Product analytics, method: examine, origin: seller, printed_as: [product analytics],
+     gap: "Not on page 9 under this name; it may be the warehouse export"}
+  - {id: E36, name: Status history, method: examine, origin: seller, printed_as: [status history],
+     gap: "Not on page 9, which lists production metrics below monthly level as not received; F9 prints availability in pitch hours"}
+  - {id: E37, name: Feature-flag service, method: examine, origin: seller, printed_as: [flag service],
+     gap: "Page 9 lists no export of the flag service"}
+  # People and tests
+  - {id: E38, name: Interviews, request: R4, named: true, method: interview, origin: seller,
+     printed_as: [interviews, interview, finance team]}
+  - {id: E39, name: Replay of March's last 90 seconds, request: R5, named: true, method: test, origin: seller_at_our_request,
+     printed_as: [replay run by the seller's engineers at our request]}
+  # Public sources
+  - {id: E40, name: Certificate transparency logs, method: examine, origin: public, printed_as: [certificate logs]}
+  - {id: E41, name: Public DNS, method: examine, origin: public, printed_as: [DNS]}
+  - {id: E42, name: App-store builds, method: examine, origin: public, printed_as: [store builds]}
+
+vague: [logs]
+references: [claims register]

@@ -1,4 +1,4 @@
-"""Rebuild every figure and list a memo prints from its records, and compare.
+"""Rebuild the figures and lists a memo derives from its records, trace the sources it prints, and compare.
 
     python tools/check.py deals/bletchley
 
@@ -16,7 +16,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
 SCHEMAS = Path(__file__).resolve().parent.parent / "schema"
-FILES = ("parameters", "findings", "financials", "levers", "memo_lists")
+FILES = ("parameters", "findings", "financials", "levers", "memo_lists", "evidence")
 OPTIONAL = ("options", "claims", "questions")
 
 
@@ -45,6 +45,18 @@ def ranges(node, path=""):
             for index, value in enumerate(node):
                 where = value.get("id", index) if isinstance(value, dict) else index
                 yield from ranges(value, f"{path}[{where}]")
+
+
+def printed_terms(sources):
+    """The single sources inside each bracketed list the memo prints: split at semicolons, then commas."""
+    return [term.strip() for group in sources for part in group.split(";") for term in part.split(",") if term.strip()]
+
+
+def resolve(term, evidence):
+    """The evidence items a printed source stands for; None when the words are vague or point inside the memo."""
+    if term in evidence.get("vague", []) or term in evidence.get("references", []):
+        return None
+    return [item["id"] for item in evidence["items"] if term in item["printed_as"]]
 
 
 def structure_errors(deal):
@@ -80,6 +92,19 @@ def structure_errors(deal):
     }
     for where, members in referenced.items():
         errors += [f"{where}: {fid} is not in the findings register" for fid in members if fid not in ids]
+    evidence = records["evidence"]
+    request_ids = [r["id"] for r in evidence["requests"]]
+    item_ids = [i["id"] for i in evidence["items"]]
+    for kind, seen in (("request", request_ids), ("evidence item", item_ids)):
+        errors += [f"evidence.yaml: {kind} {x} appears twice" for x in sorted({x for x in seen if seen.count(x) > 1})]
+    for item in evidence["items"]:
+        if "request" in item and item["request"] not in request_ids:
+            errors.append(f"evidence.yaml {item['id']}: request {item['request']} is not in the requests")
+    for f in records["findings"]:
+        errors += [f"findings.yaml {f['id']}: evidence {e} is not in evidence.yaml" for e in f["evidence"] if e not in item_ids]
+        for term in printed_terms(f["stated"].get("sources", [])):
+            if resolve(term, evidence) == []:
+                errors.append(f"findings.yaml {f['id']}: the memo prints the source {term!r}, and no evidence item is printed so")
     for f in records["findings"]:
         if f.get("first_100_days") and "staffing" not in f.get("cost", {}):
             errors.append(f"findings.yaml {f['id']}: first_100_days needs cost.staffing")
@@ -237,9 +262,39 @@ def main(deal):
                 if option["verdict"] == "recommended":
                     report.same(f"{fid} costs what its recommended option {option['id']} costs", rebuilt, one_offs[fid])
 
+    # Evidence: what each finding rests on, rebuilt from the sources the memo prints for it.
+    evidence = load(deal, "evidence")
+    notes, cited = [], {}
+    for f in findings:
+        terms = printed_terms(f["stated"].get("sources", []))
+        resolved = sorted({e for term in terms for e in (resolve(term, evidence) or [])})
+        report.same(f"{f['id']} evidence: the records against the sources printed", sorted(f["evidence"]), resolved)
+        for e in f["evidence"]:
+            cited.setdefault(e, []).append(f["id"])
+        notes += [f"{f['id']} prints {term!r} as a source, which names no single item" for term in terms
+                  if term in evidence.get("vague", [])]
+    report.same(
+        "list: second channel",
+        sorted(f["id"] for f in findings if f.get("channel") == "unclaimed"),
+        sorted(lists["second_channel"]),
+    )
+    report.same(
+        "list: preliminary, for the legal DD",
+        sorted(f["id"] for f in findings if f.get("preliminary", {}).get("confirmed_by") == "legal DD"),
+        sorted(lists["preliminary_for_legal_dd"]),
+    )
+    for item in evidence["items"]:
+        users = ", ".join(cited.get(item["id"], [])) or "no finding"
+        if "gap" in item:
+            notes.append(f"{item['id']} {item['name']}, cited by {users}, is in no request: {item['gap']}")
+        elif item["id"] not in cited and "note" not in item:
+            notes.append(f"{item['id']} {item['name']} was received and no finding names it")
+
     print(f"{deal.name}: {report.passed} checks pass, {len(report.failed)} differ")
     for line in report.failed:
         print("  DIFFERS  " + line)
+    for line in notes:
+        print("  NOTE     " + line)
     return 1 if report.failed else 0
 
 

@@ -1,8 +1,10 @@
 # tabla
 
-A technology due diligence memo kept as data. The findings, their costs and their routes into the deal
-are records in YAML. Every figure and list the memo prints is rebuilt from those records and compared
-with what the memo states, so a number that no longer follows from its inputs fails the build.
+A technology due diligence memo kept as data. The findings, their costs, their routes into the deal and
+the evidence they rest on are records in YAML. The figures and lists the memo derives are rebuilt from those
+records and compared with what the memo states, so a number that no longer follows from its inputs fails
+the build; every source the memo prints is traced to an item of evidence and to the request it came in
+under.
 
 The one deal here, Project Bletchley, is the sample red-flag memo published at
 [rotormachine.com](https://rotormachine.com). Rotormachine, the company in it, is fictional; the method is not.
@@ -20,7 +22,12 @@ The one deal here, Project Bletchley, is the sample red-flag memo published at
 - `deals/bletchley/claims.yaml`: the AI claims register the memo prints, what the seller's documents say
   against primary evidence, each claim ending as observed, contradicted or not verified.
 - `deals/bletchley/questions.yaml`: the open questions for management.
+- `deals/bletchley/evidence.yaml`: what was requested and received (page 9), and every source a finding
+  names, each as an item with its method (examine, interview, test), its origin and the request it came in
+  under.
 - `schema/`: a JSON Schema for each file.
+- `docs/evidence-model.md`: which fields the evidence follows from OSCAL assessment results and CycloneDX
+  declarations, what SARIF is used for, and what none of them has.
 - `tools/check.py`: validates the records against the schemas, rebuilds ratings, costs, totals, the price
   bridge and the lists, and reports each value that differs from what the memo states.
 
@@ -45,19 +52,26 @@ every push.
 | the routes of each finding | the lists before signing, conditions to close, seller's covenants, specific indemnities |
 | the findings marked for the first 100 days | the engineers those days take |
 | engineers × months × rate of each option | the one-off cost of each option, and the finding's own cost for the recommended one |
+| the evidence items of each finding | the sources the memo prints in brackets for it |
+| the findings marked as found by the second channel, or preliminary for the legal DD | the two lists on page 9 |
 
 It also requires every finding named in a list, an option, a claim or a question to be in the register.
 
 ## State
 
-Checked against the red-flag memo v0.9: 68 values rebuild to what the memo states.
+Checked against the red-flag memo v0.9: 68 values rebuild to what the memo states, the evidence of all 20
+findings matches the sources printed for them, and the two lists on page 9 rebuild.
 
 The first run found one difference. The list of specific indemnities on page 7 of v0.9 names F7 and F17,
 and their rows in the register carried no SPA route. The register here has the route on both rows; the
 memo's own register gets the same correction in its next version.
 
-Not here yet: the evidence layer (what was requested and received, the source of each observation), the
-claims outside the AI register, and the generator that writes the memo from the records.
+The evidence layer leaves notes for the memo's next version. Five sources that findings name are in no row
+of the request table on page 9: CI data (F4), an on-call log (F3), product analytics (F11), status history
+(F9) and the feature-flag service (S1). F1, F2 and F11 print "logs" as a source, which names no single log.
+
+Not here yet: evidence on the claims register, the claims outside the AI register, an export to OSCAL or
+CycloneDX, and the generator that writes the memo from the records.
 
 ## Licences
 
