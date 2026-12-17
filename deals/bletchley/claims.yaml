@@ -1,0 +1,25 @@
+# AI claims register: what the information memorandum says against primary evidence. Memo page 7.
+# status: observed, contradicted or not_verified; a row without a status is a count, not a claim to test.
+- claim: "“AI” 147 times in the information memorandum"
+  found: "Prompt logs show a language model in three places: key investment information sheets, the support chatbot, sticker names"
+  findings: [F8]
+- claim: "AI due diligence on every issuer"
+  found: "A news-screening API and an analyst checklist; in 12 months it flagged one issuer, Rotormachine, after a press article about its licence"
+  status: contradicted
+  findings: [F8]
+- claim: "AI-written, human-verified KIIS"
+  found: "Checked by asking the model that wrote them if it is sure. It is always sure"
+  status: contradicted
+  findings: [F11]
+- claim: "An AI autopilot invests for you"
+  found: "Rules, not a model: a ceiling bid or a follow mode. One investor's two autopilots outbid each other 41 times on one lot"
+  status: contradicted
+  findings: [F14]
+- claim: "24/7 AI compliance support"
+  found: "A chatbot that signs as a compliance officer who left in 2025; not disclosed as an AI"
+  status: observed
+  findings: [F8]
+- claim: "Our AI is fully under control"
+  found: "One sentence, no controls; Arithmometer's prospectus spends dozens of pages on this risk"
+  status: not_verified
+  findings: []

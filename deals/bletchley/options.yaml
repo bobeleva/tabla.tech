@@ -1,0 +1,22 @@
+# Options for a finding, as the memo sets them out. Memo page 3 (F1).
+# cost.staffing is [engineers low, high] x [months low, high]; stated.one_off is what the memo prints.
+- finding: F1
+  options:
+    - id: A
+      name: Hard blocks per line
+      cost: {staffing: {engineers: [2, 3], months: [2, 2]}}
+      time_months: [2, 2]
+      verdict: bridge
+      stated: {one_off: [0.03, 0.05]}
+    - id: B
+      name: Instrument-aware model
+      cost: {staffing: {engineers: [6, 8], months: [6, 9]}}
+      time_months: [6, 9]
+      verdict: recommended
+      stated: {one_off: [0.29, 0.58]}
+    - id: C
+      name: Split the lines
+      cost: {staffing: {engineers: [12, 12], months: [9, 12]}}
+      time_months: [9, 12]
+      verdict: not_now
+      stated: {one_off: [0.86, 1.15]}

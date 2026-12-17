@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Open questions for management",
+  "type": "array",
+  "items": {
+    "type": "object", "required": ["n", "question"], "additionalProperties": false,
+    "properties": {
+      "n": {"type": "integer", "minimum": 1},
+      "question": {"type": "string", "minLength": 1},
+      "for": {"type": "string", "minLength": 1, "description": "The workstream the answer also goes to."},
+      "findings": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][0-9]+$"}, "uniqueItems": true}
+    }
+  }
+}

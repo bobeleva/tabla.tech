@@ -13,9 +13,11 @@ from pathlib import Path
 
 import yaml
 from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
 
 SCHEMAS = Path(__file__).resolve().parent.parent / "schema"
 FILES = ("parameters", "findings", "financials", "levers", "memo_lists")
+OPTIONAL = ("options", "claims", "questions")
 
 
 def millions(eur):
@@ -48,32 +50,46 @@ def ranges(node, path=""):
 def structure_errors(deal):
     """What is wrong with the records before any figure is rebuilt."""
     errors, records = [], {}
-    for name in FILES:
+    schemas = {
+        path.name: json.loads(path.read_text(encoding="utf-8")) for path in sorted(SCHEMAS.glob("*.schema.json"))
+    }
+    registry = Registry().with_resources((name, Resource.from_contents(schema)) for name, schema in schemas.items())
+    for name in FILES + tuple(n for n in OPTIONAL if (deal / f"{n}.yaml").exists()):
         records[name] = load(deal, name)
-        schema = json.loads((SCHEMAS / f"{name}.schema.json").read_text(encoding="utf-8"))
-        for error in sorted(Draft202012Validator(schema).iter_errors(records[name]), key=lambda e: list(e.path)):
+        validator = Draft202012Validator(schemas[f"{name}.schema.json"], registry=registry)
+        for error in sorted(validator.iter_errors(records[name]), key=lambda e: list(e.path)):
             where = "/".join(str(part) for part in error.path)
             errors.append(f"{name}.yaml {where}: {error.message}")
     if errors:
         return errors
     ids = [f["id"] for f in records["findings"]]
     errors += [f"findings.yaml: id {fid} appears twice" for fid in sorted({i for i in ids if ids.count(i) > 1})]
-    for name in ("findings", "financials", "levers"):
+    for name in ("findings", "financials", "levers", "options"):
         errors += [
             f"{name}.yaml {where}: low {low} is above high {high}"
-            for where, (low, high) in ranges(records[name]) if low > high
+            for where, (low, high) in ranges(records.get(name, [])) if low > high
         ]
     referenced = {
         "parameters.yaml contingency": records["parameters"]["contingency"]["findings"],
         "financials.yaml price_deduction": [records["financials"]["price_deduction"]["finding"]],
         "financials.yaml normalisation": records["financials"]["normalisation"],
         **{f"memo_lists.yaml {name}": members for name, members in records["memo_lists"].items()},
+        "options.yaml": [entry["finding"] for entry in records.get("options", [])],
+        **{f"claims.yaml {c['claim']!r}": c["findings"] for c in records.get("claims", [])},
+        **{f"questions.yaml {q['n']}": q.get("findings", []) for q in records.get("questions", [])},
     }
     for where, members in referenced.items():
         errors += [f"{where}: {fid} is not in the findings register" for fid in members if fid not in ids]
     for f in records["findings"]:
         if f.get("first_100_days") and "staffing" not in f.get("cost", {}):
             errors.append(f"findings.yaml {f['id']}: first_100_days needs cost.staffing")
+    for entry in records.get("options", []):
+        recommended = [o["id"] for o in entry["options"] if o["verdict"] == "recommended"]
+        if len(recommended) != 1:
+            errors.append(f"options.yaml {entry['finding']}: {len(recommended)} recommended options, expected one")
+    numbers = [q["n"] for q in records.get("questions", [])]
+    if numbers != list(range(1, len(numbers) + 1)):
+        errors.append("questions.yaml: the questions are not numbered 1, 2, 3, ... in order")
     return errors
 
 
@@ -210,6 +226,16 @@ def main(deal):
     ):
         rebuilt = sorted(f["id"] for f in findings if route in f["routes"])
         report.same(f"list: {name}", rebuilt, sorted(lists[name]))
+
+    # Options: each one costed by the same rule, the recommended one being what the finding costs.
+    if (deal / "options.yaml").exists():
+        for entry in load(deal, "options"):
+            fid = entry["finding"]
+            for option in entry["options"]:
+                rebuilt = [millions(v) for v in one_off(option, params)]
+                report.same(f"{fid} option {option['id']} one-off", rebuilt, option["stated"]["one_off"])
+                if option["verdict"] == "recommended":
+                    report.same(f"{fid} costs what its recommended option {option['id']} costs", rebuilt, one_offs[fid])
 
     print(f"{deal.name}: {report.passed} checks pass, {len(report.failed)} differ")
     for line in report.failed:

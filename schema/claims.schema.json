@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Claims register",
+  "description": "What the seller's documents say, what primary evidence shows, and how each claim ends.",
+  "type": "array",
+  "items": {
+    "type": "object", "required": ["claim", "found", "findings"], "additionalProperties": false,
+    "properties": {
+      "claim": {"type": "string", "minLength": 1},
+      "found": {"type": "string", "minLength": 1},
+      "status": {"enum": ["observed", "contradicted", "not_verified"]},
+      "findings": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][0-9]+$"}, "uniqueItems": true}
+    }
+  }
+}

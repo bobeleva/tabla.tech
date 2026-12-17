@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Options per finding",
+  "description": "The ways to fix a finding that the memo compares. The check rebuilds each option's one-off cost and requires the recommended option to cost what the finding states.",
+  "type": "array",
+  "items": {
+    "type": "object", "required": ["finding", "options"], "additionalProperties": false,
+    "properties": {
+      "finding": {"type": "string", "pattern": "^[A-Z][0-9]+$"},
+      "options": {
+        "type": "array", "minItems": 2,
+        "items": {
+          "type": "object", "required": ["id", "name", "cost", "verdict", "stated"], "additionalProperties": false,
+          "properties": {
+            "id": {"type": "string", "pattern": "^[A-Z]$"},
+            "name": {"type": "string", "minLength": 1},
+            "cost": {"$ref": "findings.schema.json#/$defs/finding/properties/cost"},
+            "time_months": {"$ref": "findings.schema.json#/$defs/range"},
+            "verdict": {"enum": ["recommended", "bridge", "not_now", "rejected"]},
+            "stated": {
+              "type": "object", "required": ["one_off"], "additionalProperties": false,
+              "properties": {"one_off": {"$ref": "findings.schema.json#/$defs/range"}}
+            }
+          }
+        }
+      }
+    }
+  }
+}

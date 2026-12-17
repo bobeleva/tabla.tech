@@ -1,0 +1,16 @@
+# Open questions for management, in the memo's order. Memo page 8.
+# for: who else the answer is for, where the memo names a workstream.
+- {n: 1, question: "Which lines can move to licensed partners before close, and on what revenue share?"}
+- {n: 2, question: "Has any regulator or investor raised the four-day revocation right, the risk warnings or the gamified bidding?"}
+- {n: 3, question: "Client money: who decided to settle to the company's own account, and which licensed payment provider has been approached to hold it?", findings: [F7]}
+- {n: 4, question: "Have the two auction-engine engineers been approached about retention?"}
+- {n: 5, question: "What do the two broker pilots promise on uptime, data separation and exclusivity?"}
+- {n: 6, question: "Under the token vendor's terms, who answers for the white papers: the vendor or the company?"}
+- {n: 7, question: "Is a bid acknowledged before it reaches durable storage, and what does a Redis failover do to acknowledged bids? What did the engine, Redis and the lot database use at March's peak?"}
+- {n: 8, question: "Who can initiate a payout or a token transfer, and who approves it independently? Does any deployment role reach the token-custody keys?", findings: [S1]}
+- {n: 9, question: "Do the cloud accounts, domains, app-store accounts and signing keys belong to the company, or to a founder or a contractor?"}
+- {n: 10, question: "Which provider and region process the chatbot's and the KIIS prompts, and under what data-processing terms?"}
+- {n: 11, question: "Do the contracts with the broker behind IPO allocations, the payment provider and the KYC, token-custody and video vendors carry change-of-control or termination rights, and when does each renew?"}
+- {n: 12, question: "Does the company capitalise development costs, and how much of EBITDA does that make?", for: financial DD}
+- {n: 13, question: "Were the rights in the 2019 prototype's code and in contractors' code assigned to the company?", for: legal DD}
+- {n: 14, question: "What does the language model cost per conversation and per document, today and at 2.5× the volume?"}

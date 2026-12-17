@@ -16,7 +16,11 @@ The one deal here, Project Bletchley, is the sample red-flag memo published at
 - `deals/bletchley/financials.yaml`, `levers.yaml`: revenue by line, the price bridge inputs and the
   value creation levers.
 - `deals/bletchley/memo_lists.yaml`: the lists the memo prints outside the register.
-- `schema/`: a JSON Schema for each of the five files.
+- `deals/bletchley/options.yaml`: the options the memo compares for a finding, each costed by the same rule.
+- `deals/bletchley/claims.yaml`: the claims register, what the seller's documents say against primary
+  evidence, each claim ending as observed, contradicted or not verified.
+- `deals/bletchley/questions.yaml`: the open questions for management.
+- `schema/`: a JSON Schema for each file.
 - `tools/check.py`: validates the records against the schemas, rebuilds ratings, costs, totals, the price
   bridge and the lists, and reports each value that differs from what the memo states.
 
@@ -40,18 +44,20 @@ every push.
 | the levers | the savings total and the model line |
 | the routes of each finding | the lists before signing, conditions to close, seller's covenants, specific indemnities |
 | the findings marked for the first 100 days | the engineers those days take |
+| engineers × months × rate of each option | the one-off cost of each option, and the finding's own cost for the recommended one |
+
+It also requires every finding named in a list, an option, a claim or a question to be in the register.
 
 ## State
 
-Checked against the red-flag memo v0.9: 64 values rebuild to what the memo states.
+Checked against the red-flag memo v0.9: 68 values rebuild to what the memo states.
 
 The first run found one difference. The list of specific indemnities on page 7 of v0.9 names F7 and F17,
 and their rows in the register carried no SPA route. The register here has the route on both rows; the
 memo's own register gets the same correction in its next version.
 
-Not here yet: the evidence layer (what was requested and received, the source of each observation),
-the claims register, the options per finding, the open questions, and the generator that writes the
-memo from the records.
+Not here yet: the evidence layer (what was requested and received, the source of each observation) and
+the generator that writes the memo from the records.
 
 ## Licences
 
