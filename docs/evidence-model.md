@@ -69,7 +69,7 @@ Without a verdict, the record says why:
 A testable claim says in `refuted_if` what would be observed if it were false, and says it before the evidence
 is read. `refuted` and `inconclusive` are values of evidence status in FPF, and an inconclusive claim is not a
 false one (F.10:4.5); when deciding facts are missing, FPF withholds the verdict and reports what remains to be
-checked (F.10:4.2). So none of the four values above is a finding against the claim.
+checked (F.10:4.2). So none of the four values above says that the claim is false.
 
 ## Checks
 
