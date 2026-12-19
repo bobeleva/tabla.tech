@@ -15,6 +15,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - run: pip install -r requirements.txt pytest
       - name: Each hard check fails on a record broken for it
         run: python -m pytest tests -q
@@ -22,4 +25,19 @@ jobs:
         run: |
           for deal in deals/*/; do
             python tools/check.py "$deal"
+          done
+      - name: Carry each deal through the journal and back, and read its exports with both readers
+        run: |
+          node verify/verify.mjs --vectors vectors/format-1.json
+          for deal in deals/*/; do
+            name=$(basename "$deal"); store="$RUNNER_TEMP/$name"
+            python tools/journal.py import "$deal" "$store"
+            python tools/journal.py check "$store"
+            for recipient in team client counsel other_side; do
+              python tools/journal.py export "$store" "$recipient" "$store.$recipient.jsonl"
+              python tools/journal.py verify "$store.$recipient.jsonl"
+              node verify/verify.mjs "$store.$recipient.jsonl"
+            done
+            python tools/journal.py project "$store.team.jsonl" "$store.again"
+            python tools/check.py "$store.again"
           done

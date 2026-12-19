@@ -6,8 +6,6 @@ its own. A number with a fraction is {"decimal": text}, because the journal keep
 objects, so a quotation that happens to look like one is never taken for it.
 """
 
-import json
-import re
 import secrets
 import shutil
 import tempfile
@@ -21,7 +19,6 @@ import evidence as ev
 
 RULE = "tabla-yaml/1"
 ACCESS = {"confidential": "conf", "privileged": "lpp-lit", "personal": "pd"}
-DECIMAL = re.compile(r"^-?[0-9]+\.[0-9]+$")
 INPUTS = ("parameters", "financials", "levers", "memo_lists", "options", "questions")
 
 # Where each record names another: the path to it, "*" standing for every item of a list or of a mapping.
@@ -75,8 +72,6 @@ def _back(value, numbers):
         if "ref" in value and set(value) <= {"ref", "stream"}:
             return numbers[value["ref"]]
         if set(value) == {"decimal"}:
-            if not DECIMAL.match(value["decimal"]):
-                raise e.FormatError(f"not a decimal: {value['decimal']!r}")
             return float(value["decimal"])
         return {k: _back(v, numbers) for k, v in value.items()}
     if isinstance(value, list):

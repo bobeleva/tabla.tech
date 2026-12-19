@@ -89,8 +89,9 @@ class State:
         if body is None and kind in NEVER_ERASED:
             raise RuleError(f"{at}: a {kind} is never erased")
         if body is not None:
+            named = [(at, stream, ref) for ref in e.references(body)]
             getattr(self, "_" + kind.replace(".", "_"), self._plain)(header, digest, body)
-            self.loose += [(at, stream, ref) for ref in e.references(body)]
+            self.loose += named
         if first:
             self.id = header["case"]
         self.heads.setdefault(stream, []).append(digest)
@@ -149,7 +150,7 @@ class State:
 
     def _ai_accept(self, header, digest, body):
         proposal = self.events.get(body["proposal"])
-        if proposal is None or proposal[0]["kind"] != "ai.propose":
+        if proposal is None or proposal[0]["kind"] != "ai.propose" or proposal[0]["stream"] != header["stream"]:
             raise RuleError("ai.accept: no such proposal in this stream before it")
         offered = proposal[1]
         if offered is not None:

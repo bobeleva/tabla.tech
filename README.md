@@ -12,6 +12,11 @@ what a court asks of exhibits: hashes at intake and before each use, a custody c
 RFC 3161 time-stamp, tool versions, and privileged material that stays local. The model and the rules are
 in [docs/evidence-model.md](docs/evidence-model.md).
 
+A case can also be kept as a journal: events that are only ever added, each hashed, signed and chained, with
+one root over all of them that a time-stamping authority can stamp. What a recipient gets is one file, which
+shows what was there and when, holds back what is not theirs, and can be checked without this code. The
+format is in [docs/event-format.md](docs/event-format.md).
+
 The one deal here, Project Bletchley, is the sample red-flag memo published at
 [rotormachine.com](https://rotormachine.com). Rotormachine, the company in it, is fictional; the method is not.
 
@@ -38,6 +43,10 @@ The one deal here, Project Bletchley, is the sample red-flag memo published at
 - `schema/`: a JSON Schema for each file.
 - `tools/check.py` and `tools/evidence.py`: validate the records, run the hard and soft checks of the
   case's set, rebuild what the memo derives, and report what differs.
+- `tools/event.py`, `state.py`, `journal.py`, `records.py`: the bytes of an event, the rules of a case, the
+  store in SQLite with its points and exports, and the way of the records into the journal and out of it.
+- `verify/verify.mjs`: a second reader of exports, in JavaScript, that shares no code with the first and needs no
+  packages. `vectors/format-1.json`: the bytes and hashes both must give.
 - `tests/`: each hard check fails on a record broken for it, and a small dispute case, with real files, a
   custody chain and a token from a throwaway time-stamping authority, passes the stricter set.
 
@@ -45,6 +54,16 @@ The one deal here, Project Bletchley, is the sample red-flag memo published at
 pip install -r requirements.txt
 python tools/check.py deals/bletchley
 python -m pytest tests
+```
+
+The same deal as a journal, and the buyer's copy of it checked by both readers:
+
+```
+python tools/journal.py import deals/bletchley /tmp/bletchley
+python tools/journal.py check /tmp/bletchley
+python tools/journal.py export /tmp/bletchley client /tmp/buyer.jsonl
+python tools/journal.py verify /tmp/buyer.jsonl
+node verify/verify.mjs /tmp/buyer.jsonl
 ```
 
 The check exits with 1 when a record does not fit its schema, a hard check fails or a rebuilt value
@@ -100,7 +119,10 @@ The notes are for the memo's next version:
 - The excerpts against three claims come from one source each (the data room, the prompt logs, the code)
   and count as one.
 
-Not here yet: the claims outside the AI register, RFC 3161 tokens in the deal set, an export to OSCAL,
+The journal is its first stage: one copy of a case, one branch, SQLite, keys in files, content not yet
+encrypted in the store. docs/event-format.md lists what is left.
+
+Not here yet: the claims outside the AI register, an export to OSCAL,
 CASE/UCO or PROV-O, and the generator that writes the memo from the records.
 
 ## Licences

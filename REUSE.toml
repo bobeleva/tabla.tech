@@ -8,6 +8,6 @@ SPDX-License-Identifier = "CC-BY-NC-ND-4.0"
 
 # The schemas, the check and everything else that is not a deal.
 [[annotations]]
-path = ["schema/**", "tools/**", "tests/**", "docs/**", ".github/**", "README.md", "REUSE.toml", "requirements.txt", "LICENSE", ".gitignore"]
+path = ["schema/**", "tools/**", "tests/**", "verify/**", "vectors/**", "docs/**", ".github/**", "README.md", "REUSE.toml", "requirements.txt", "LICENSE", ".gitignore"]
 SPDX-FileCopyrightText = "2026 Anastasia Bobeleva"
 SPDX-License-Identifier = "Apache-2.0"

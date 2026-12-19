@@ -366,14 +366,25 @@ def open_to_readers_of(stream, target):
     return all(may_read(r, target) == YES for r in RECIPIENTS if may_read(r, stream) == YES)
 
 
-# References and decimals inside a body.
+# References and decimals inside a body. Both are objects of a reserved shape, and an object of that shape
+# is nothing else: text is never taken for one.
+
+DECIMAL = re.compile(r"^-?(0|[1-9][0-9]*)\.[0-9]+$")
+
 
 def references(value):
     """Every reference in a body: {"ref": record id}, with the stream named when the target is closed to a
-    reader of this event."""
+    reader of this event. A reference or a decimal of the wrong shape is refused."""
     if isinstance(value, dict):
         if "ref" in value and set(value) <= {"ref", "stream"}:
+            if not isinstance(value["ref"], str) or not HEX16.match(value["ref"]):
+                raise FormatError("a reference names a record by its 16 bytes in hex")
+            if "stream" in value and (not isinstance(value["stream"], str) or value["stream"] not in AUDIENCE):
+                raise FormatError("a reference names no such stream")
             yield value
+        elif set(value) == {"decimal"}:
+            if not isinstance(value["decimal"], str) or not DECIMAL.match(value["decimal"]):
+                raise FormatError("a decimal is text like 1234.50")
         else:
             for item in value.values():
                 yield from references(item)

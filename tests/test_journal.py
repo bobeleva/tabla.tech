@@ -334,6 +334,27 @@ def model_accepts_itself(f):
     proposal(f, by="model")
 
 
+def accepts_from_elsewhere(f):
+    models = e.new_key()
+    f.add("open", "key.add", Forge.key_body(models, "orchestrator"))
+    f.put(9, "actor", {"name": "A model", "kind": "model"})
+    offer = {"record": rid(1), "type": "claim", "content": {"text": "It scales"}}
+    digest = f.add("pd", "ai.propose", {**offer, "model": {"ref": rid(9)}, "prompt": "sha256:" + "1" * 64, "input": "sha256:" + "2" * 64}, key=models)
+    f.add("conf", "ai.accept", {**offer, "proposal": digest, "changed": False})
+
+
+def odd_reference(f):
+    f.put(1, "claim", {"act": {"ref": "T1"}})
+
+
+def odd_decimal(f):
+    f.put(1, "input", {"name": "rates", "data": {"decimal": "1,5"}})
+
+
+def wrong_shape(f):
+    f.add("conf", "record.put", {"record": rid(1), "type": "opinion", "content": {}})
+
+
 def hides_an_edit(f):
     proposal(f, content={"text": "It does not scale"})
 
@@ -379,6 +400,7 @@ def breaks_the_chain(f):
     (silent_after_export, "already given out"), (changes_type, "keeps its type"), (number_twice, "is taken"),
     (number_of_another_kind, "is not a number for claim"), (hides_content, "no erase says so"), (erases_under_hold, "under a hold"),
     (erases_a_number, "never erased"), (model_accepts_itself, "accepted by a person"), (hides_an_edit, "whether the person changed"),
+    (accepts_from_elsewhere, "no such proposal"), (odd_reference, "16 bytes in hex"), (odd_decimal, "text like 1234.50"), (wrong_shape, "is not one of"),
     (shows_other_content, "not what the event committed to"), (opens_nothing, "opens nothing"), (rewrites_custody, "not rewritten"),
     (check_of_another_journal, "not this one"), (gives_away, "only by decision"), (breaks_the_chain, "prev is not the event before it")])
 def test_both_refuse(tmp_path, make, wrong):

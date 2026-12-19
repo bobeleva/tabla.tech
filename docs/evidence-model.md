@@ -14,7 +14,7 @@ reports. The sources are listed at the end. No lawyer or forensic examiner has r
 | Record | File | Required | When needed |
 | --- | --- | --- | --- |
 | Actor (`P`) | `evidence.yaml` | name; kind: person, group, company, system, tool, model | side, role |
-| Carrier (`C`) | `evidence.yaml` | kind: file, folder, repository, paper, live_system, record; media type and sha256 for a file; from whom, by which route, when and by whom it was obtained; original, or derived and from what; access | the file in the case, part of what, who made it, who holds a closed original and how the other side gets it, the moment a live system was looked at |
+| Carrier (`C`) | `evidence.yaml` | kind: file, folder, repository, paper, live_system, record; media type and sha256 for a file we hold, or `seen` for one we looked at and hold no copy of: who holds it, how, when and by whom it was looked at; from whom, by which route, when and by whom it was obtained; original, or derived and from what; access | the file in the case, part of what, who made it, who holds a closed original and how the other side gets it, the moment a live system was looked at |
 | Source (`E`) | `evidence.yaml` | what it is; its edition or the moment it describes; the carriers that carry it | what it is about, how many conversations it records |
 | Act (`T`) | `acts.yaml` | kind: said, wrote, approved, issued, did, probed, refused; who; when, or that it is unknown; where it is recorded; established, or a candidate known only from its record | to whom, by which channel, about what; for a probe, the rivals it tells apart, when they were declared and what each predicts |
 | Excerpt (`X`) | `excerpts.yaml` | carrier, source, the address inside the carrier, the text word for word | translation and who made it, who transcribed it |
@@ -65,8 +65,9 @@ one source count as one (C.2.2:4.3), and the check says so.
    about the carrier.
 2. Every use has a polarity and one sentence on what it shows. A use that supports or refutes a claim, or
    bears on a finding that goes into the price, has a disposition.
-3. Every file has a sha256, and a file kept in the case hashes to it. A fictional sample has no files; the
-   check skips hashes and says so in a note.
+3. Every file has a sha256, and a file kept in the case hashes to it. A file that was seen and not kept, as in
+   a data room nothing may leave, says who holds it instead. A fictional sample has no files; the check skips
+   hashes and says so in a note.
 4. A derived carrier names what it was made from: another carrier, the system it was exported from, the
    act it records, or none, with the reason. A record made from something else names who made it.
 5. Known times do not contradict each other: a derived carrier is not older than what it was made from,
@@ -87,6 +88,7 @@ that does.
 
 ### Soft: notes for the next version of the report
 
+- Carriers that were seen and not kept: what rests on them is reopened only at their holder.
 - A live system with no moment it was looked at, or looked at too long before the conclusions (G.11).
 - A source that came in under no request.
 - A pass on evidence that moves the price, with no live alternative named.
@@ -137,8 +139,9 @@ The output of a tool run is a carrier whose file is the SARIF log; the tool and 
 - A universal taxonomy of evidence types. In FPF a type of evidence is a hint at what to look for, not a
   kind of object (A.2.4:4.5); the media is the carrier's media type, the origin its `obtained`.
 - Decimal confidence or conformance scores: they claim a precision the fieldwork does not have.
-- UUIDs: short ids are what reports print and people cite.
-- Not yet: RFC 3161 tokens in the deal set, signed WACZ for web pages, PDF signature, DKIM and C2PA
+- UUIDs in what people read: short ids are what reports print and people cite. In the journal a record has an
+  id that never changes, and the short one is given to it (docs/event-format.md).
+- Not yet: signed WACZ for web pages, PDF signature, DKIM and C2PA
   checks, OCFL storage, and export to OSCAL, CASE/UCO and W3C PROV-O.
 
 ## Sources

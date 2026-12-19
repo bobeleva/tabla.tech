@@ -142,8 +142,13 @@ function* refs(v) {
   if (Array.isArray(v)) for (const x of v) yield* refs(x);
   else if (v && typeof v === "object") {
     const keys = Object.keys(v);
-    if ("ref" in v && keys.every((k) => k === "ref" || k === "stream")) yield v;
-    else for (const k of keys) yield* refs(v[k]);
+    if (keys.includes("ref") && keys.every((k) => k === "ref" || k === "stream")) {
+      if (typeof v.ref !== "string" || !HEX16.test(v.ref)) refuse("a reference names a record by its 16 bytes in hex");
+      if (keys.includes("stream") && !(typeof v.stream === "string" && Object.hasOwn(READS, v.stream))) refuse("a reference names no such stream");
+      yield v;
+    } else if (keys.length === 1 && keys[0] === "decimal") {
+      if (typeof v.decimal !== "string" || !/^-?(0|[1-9]\d*)\.\d+$/.test(v.decimal)) refuse("a decimal is text like 1234.50");
+    } else for (const k of keys) yield* refs(v[k]);
   }
 }
 
