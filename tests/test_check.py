@@ -90,21 +90,44 @@ def test_a_claim_use_needs_a_disposition(deal):
     assert code == 1 and "INVALID  H6 U6 supports or refutes a claim and has no disposition" in out
 
 
-def test_only_pass_and_degrade_count_towards_a_status(deal):
+def test_only_pass_and_degrade_count_towards_a_verdict(deal):
     def hold(records):
         for uid in ("U6", "U7", "U8"):
             find(records, uid)["disposition"] = "evidence-needed"
     edit(deal, "uses", hold)
     code, out = run(deal)
-    assert code == 1 and "DIFFERS  claim K4 status: rebuilt not_verified, memo states contradicted" in out
+    assert code == 1 and "DIFFERS  claim K4 verdict: rebuilt not_checked, memo states refuted" in out
 
 
-def test_supports_and_refutes_in_one_scope_dispute_a_claim(deal):
+def test_without_a_verdict_the_reason_is_told(deal):
+    """Nobody could say what would refute it; it was not handed over; or it was not looked at yet."""
+    def claim(**change):
+        def apply(records):
+            find(records, "K6").pop("not_testable", None)
+            find(records, "K6").update(change)
+        edit(deal, "claims", apply)
+        return run(deal)[1]
+    assert "claim K6 verdict" not in run(deal)[1]
+    assert "DIFFERS  claim K6 verdict: rebuilt not_checked, memo states not_testable" in claim(refuted_if="No control is named")
+    assert "claim K6 verdict" not in claim(verdict="access_refused", awaits=["R3"])
+    assert "DIFFERS  claim K6 verdict: rebuilt not_checked, memo states access_refused" in claim(awaits=["R4"])
+    assert "K6 awaits: request R99 does not exist" in claim(awaits=["R99"])
+    claim(not_testable="It names no control", awaits=[])
+    assert run(deal)[0] == 1, "a claim either says what would refute it or says why nobody can"
+
+
+def test_the_screening_claim_rests_on_a_system_record(deal):
+    """Two documents would read the same if a model did run. The list of services that call one would not."""
+    uses = yaml.safe_load((deal / "uses.yaml").read_text(encoding="utf-8"))
+    assert "X7" in {u["excerpt"] for u in uses if u["target"] == "K2" and u["polarity"] == "refutes"}
+
+
+def test_supports_and_refutes_in_one_scope_give_no_verdict(deal):
     edit(deal, "uses", lambda r: r.append({"id": "U99", "excerpt": "X15", "target": "K4", "polarity": "supports",
                                            "by": "P9", "at": "2026-11-07", "disposition": "pass",
                                            "shows": "for the test", "rival": "for the test"}))
     code, out = run(deal)
-    assert "DIFFERS  claim K4 status: rebuilt disputed" in out
+    assert "DIFFERS  claim K4 verdict: rebuilt inconclusive" in out
 
 
 def test_a_model_summary_is_not_evidence(deal):

@@ -3,7 +3,7 @@
 # "proves" edge: shows says in one sentence what exactly the excerpt shows.
 # disposition (FPF A.10): pass, degrade, abstain, reopen, evidence-needed, assurance-needed or
 # blocked-current-use; required where a use supports or refutes a claim, or bears on a finding that
-# goes into the price. Only pass and degrade count towards a claim's status.
+# goes into the price. Only pass and degrade count towards the verdict on a claim.
 # rival: the live alternative the use leaves open. absence: why the searched-for thing would have left a
 # trace in what was searched. scope: the part of the claim the use speaks to, when not the whole claim.
 - {id: U1, excerpt: X7, target: K1, polarity: limits, by: P9, at: "2026-11-05",
@@ -14,6 +14,9 @@
 - {id: U3, excerpt: X9, target: K2, polarity: refutes, by: P9, at: "2026-11-03", disposition: pass,
    shows: "in 12 months the screening raised one alert, set off by a press article about the issuer's licence",
    rival: "alerts may be kept outside this sheet; ask whether it is the only alert register"}
+- {id: U13, excerpt: X7, target: K2, polarity: refutes, by: P9, at: "2026-11-05", disposition: degrade,
+   shows: "three services called a model in 12 months, and issuer screening is not one of them",
+   rival: "the screening may call a model that does not go through this gateway; its configuration was not read"}
 - {id: U4, excerpt: X10, target: K3, polarity: refutes, by: P9, at: "2026-11-05", disposition: degrade,
    shows: "the check on each KIIS is the model that wrote it, asked whether it is sure",
    rival: "a person may review KIIS outside the pipeline; ask for sign-off records"}

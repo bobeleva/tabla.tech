@@ -1,8 +1,11 @@
 # AI claims register: what the information memorandum says against primary evidence. Memo page 7.
 # Each claim names the act it is made in and the excerpt where it stands. kind: state (what is the case
 # now), forecast, or count (a figure the memo counts in the seller's documents, not a claim to test).
-# found: what the memo prints against the claim. status: what the memo prints as its outcome; the check
-# rebuilds it from the uses aimed at the claim (uses.yaml).
+# found: what the memo prints against the claim. refuted_if: what would be observed if the claim were false,
+# or not_testable: why nobody can say. In a deal they are written before the evidence is read; for this sample
+# they were added after the memo. verdict: confirmed or refuted, or why there is none; the check rebuilds it
+# from the uses aimed at the claim (uses.yaml). Memo v0.9 prints the older words: contradicted for refuted,
+# observed for confirmed, and not verified for K6.
 - id: K1
   text: "“AI” 147 times in the information memorandum"
   kind: count
@@ -17,7 +20,8 @@
   excerpt: X2
   findings: [F8]
   found: "A news-screening API and an analyst checklist; in 12 months it flagged one issuer, Rotormachine, after a press article about its licence"
-  status: contradicted
+  refuted_if: "An issuer is accepted and no model took part"
+  verdict: refuted
 - id: K3
   text: AI-written, human-verified KIIS
   kind: state
@@ -25,7 +29,8 @@
   excerpt: X3
   findings: [F11]
   found: "Checked by asking the model that wrote them if it is sure. It is always sure"
-  status: contradicted
+  refuted_if: "The check on record for a draft is not a person's"
+  verdict: refuted
 - id: K4
   text: An AI autopilot invests for you
   kind: state
@@ -33,7 +38,8 @@
   excerpt: X4
   findings: [F14]
   found: "Rules, not a model: a ceiling bid or a follow mode. One investor's two autopilots outbid each other 41 times on one lot"
-  status: contradicted
+  refuted_if: "The code that places the bids uses no model"
+  verdict: refuted
 - id: K5
   text: 24/7 AI compliance support
   kind: state
@@ -41,7 +47,8 @@
   excerpt: X5
   findings: [F8]
   found: "A chatbot that signs as a compliance officer who left in 2025; not disclosed as an AI"
-  status: observed
+  refuted_if: "There is an hour of the day without replies, or the replies do not come from a model"
+  verdict: confirmed
 - id: K6
   text: Our AI is fully under control
   kind: state
@@ -49,4 +56,5 @@
   excerpt: X6
   findings: []
   found: "One sentence, no controls; Arithmometer's prospectus spends dozens of pages on this risk"
-  status: not_verified
+  not_testable: "It names no control and no measure, so nothing that could be observed would show it to be false"
+  verdict: not_testable

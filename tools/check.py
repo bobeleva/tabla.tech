@@ -184,8 +184,8 @@ def evaluate(deal):
         notes += rebuild(deal, records, case, report)
     else:
         for kid, claim in case.claims.items():
-            if "status" in claim and claim["kind"] != "count":
-                report.same(f"claim {kid} status", ev.status(case.uses_of(kid)), claim["status"])
+            if "verdict" in claim and claim["kind"] != "count":
+                report.same(f"claim {kid} verdict", ev.verdict(claim, case.uses_of(kid), case.requests), claim["verdict"])
     return [], case, hard_errors, report, notes
 
 
@@ -329,14 +329,14 @@ def rebuild(deal, records, case, report):
         sorted(lists["preliminary_for_legal_dd"]),
     )
 
-    # Claims: the status follows from the uses aimed at each claim. A claim should rest on what its findings
+    # Claims: the verdict follows from the uses aimed at each claim. A claim should rest on what its findings
     # name; where it does not, the memo's next version has a source to add.
     by_id = {f["id"]: f for f in findings}
     for kid, claim in case.claims.items():
         cited.setdefault(case.excerpts[claim["excerpt"]]["source"], []).append(kid)
         uses = case.uses_of(kid)
-        if "status" in claim and claim["kind"] != "count":
-            report.same(f"claim {kid} status", ev.status(uses), claim["status"])
+        if "verdict" in claim and claim["kind"] != "count":
+            report.same(f"claim {kid} verdict", ev.verdict(claim, uses, case.requests), claim["verdict"])
         named = {e for fid in claim["findings"] for e in by_id[fid]["evidence"]}
         vague = [fid for fid in claim["findings"] if any(term in evidence.get("vague", [])
                  for term in printed_terms(by_id[fid]["stated"].get("sources", [])))]

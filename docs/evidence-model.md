@@ -5,9 +5,10 @@ eight kinds of record for that, and checks them under one of two sets: **deal**,
 diligence, and **dispute**, for evidence that may go to court. The records are the same in both; what
 fails the check differs.
 
-The model draws on the FPF Library (snapshot of 17 December 2026, commit 234a2d8 of ailev/FPF), the addressing
-that archives and libraries use, and the rules courts and forensic regulators set for exhibits and expert
-reports. The sources are listed at the end. No lawyer or forensic examiner has reviewed it.
+The model draws on the FPF Library (snapshot of 17 December 2026, commit 234a2d8 of ailev/FPF; the verdicts on
+19 December, commit 4d7650a), the addressing that archives and libraries use, and the rules courts and forensic
+regulators set for exhibits and expert reports. The sources are listed at the end. No lawyer or forensic
+examiner has reviewed it.
 
 ## Eight kinds of record
 
@@ -18,7 +19,7 @@ reports. The sources are listed at the end. No lawyer or forensic examiner has r
 | Source (`E`) | `evidence.yaml` | what it is; its edition or the moment it describes; the carriers that carry it | what it is about, how many conversations it records |
 | Act (`T`) | `acts.yaml` | kind: said, wrote, approved, issued, did, probed, refused; who; when, or that it is unknown; where it is recorded; established, or a candidate known only from its record | to whom, by which channel, about what; for a probe, the rivals it tells apart, when they were declared and what each predicts |
 | Excerpt (`X`) | `excerpts.yaml` | carrier, source, the address inside the carrier, the text word for word | translation and who made it, who transcribed it |
-| Claim (`K`) | `claims.yaml` | text, kind (state, forecast, count), the act it is made in, the excerpt where it stands | the findings it bears on, what the report prints against it |
+| Claim (`K`) | `claims.yaml` | text, kind (state, forecast, count), the act it is made in, the excerpt where it stands | the findings it bears on, what the report prints against it, what would refute it or why nobody can say, the requests it waits for, the verdict |
 | Finding (`F`, `S`) | `findings.yaml` | title, kind (observation, analysis, version, evaluation, categorical), author, routes into the deal | rivals, the two propositions of an evaluation, reliance while another workstream has yet to confirm it |
 | Use (`U`) | `uses.yaml` | excerpt, target (a claim or a finding), polarity (supports, refutes, limits, neutral), one sentence on what it shows, who recorded it and when; a disposition where it supports or refutes a claim or bears on a finding that goes into the price | scope, window, limit, the live alternative, why an absence would have left a trace |
 
@@ -50,12 +51,25 @@ zone, `2026-11-06T11:20+01:00`. A time of day without a zone is refused. Dates a
 `case.yaml` names; without one, a date may be in any zone. Two times conflict only when one lies wholly
 before the other, so an imprecise time never fails a check it might pass.
 
-## The status of a claim
+## The verdict on a claim
 
-Only uses with the disposition pass or degrade count. Supports and refutes are first told apart by
-scope. Within one scope, both make the claim **disputed**; otherwise a refuted scope makes it
-**contradicted**, a supported one **observed**, and none leaves it **not verified**. Several excerpts of
-one source count as one (C.2.2:4.3), and the check says so.
+There are two verdicts, **confirmed** and **refuted**. Only uses with the disposition pass or degrade count.
+Supports and refutes are first told apart by scope: a refuted scope makes the claim refuted, and a supported
+one confirmed. Several excerpts of one source count as one (C.2.2:4.3), and the check says so.
+
+Without a verdict, the record says why:
+
+| Value | Why there is no verdict |
+| --- | --- |
+| `inconclusive` | Within one scope the evidence goes both ways. It stays so until a person settles which use holds. |
+| `not_testable` | Nobody can write what would be observed if the claim were false; `not_testable` says why. It goes back to whoever made it, to be restated. |
+| `access_refused` | What the claim waits for (`awaits`) was asked for and not received. |
+| `not_checked` | Nothing that counts has been found yet. |
+
+A testable claim says in `refuted_if` what would be observed if it were false, and says it before the evidence
+is read. `refuted` and `inconclusive` are values of evidence status in FPF, and an inconclusive claim is not a
+false one (F.10:4.5); when deciding facts are missing, FPF withholds the verdict and reports what remains to be
+checked (F.10:4.2). So none of the four values above is a finding against the claim.
 
 ## Checks
 
@@ -74,7 +88,7 @@ one source count as one (C.2.2:4.3), and the check says so.
    a record not older than the act it records, a use not older than the carrier it reads, a probe not
    older than the declaration of its rivals, and nothing a conclusion rests on is later than the
    conclusion (`concluded_at`). A use with a window reads a source that describes that window.
-6. A claim's status is rebuilt by the rule above and compared with what the report prints.
+6. The verdict on a claim is rebuilt by the rule above and compared with what the report prints.
 7. A carrier a model wrote is never the excerpt of a use that supports or refutes: it says where to look.
    A use is recorded, and a finding signed, by a person; `drafted_by` names the model.
 8. In a public case, a confidential, privileged or personal carrier keeps no file unless it is redacted,
@@ -128,7 +142,7 @@ received.
 | method: examine, interview, test | none | `observation.methods` | `invocation` |
 | actor and its side | `evidence.author`; `assessors.thirdParty` | `origin.actors`: party, tool, assessment-platform | `tool.driver` |
 | use: polarity and what it shows | the claim's `evidence` against its `counterEvidence` | `observation`, then `finding` | `result.message` |
-| claim status | attestation `conformance` | `finding.target.status.state` | `result.kind` |
+| verdict on a claim | attestation `conformance` | `finding.target.status.state` | `result.kind` |
 | disposition and reliance | none | `risk.status` | `suppressions.status` |
 | routes and the cost of the fix | `claims.mitigationStrategies` | `risk.remediations` | `result.fixes` |
 
@@ -146,7 +160,8 @@ The output of a tool run is a carrier whose file is the SARIF log; the tool and 
 
 ## Sources
 
-- FPF Library, https://fpf.tools: A.2.4, A.2.9, A.10, B.5.2, C.2.2, C.26.1, G.11, RMP.5, RMP.11.
+- FPF Library, https://fpf.tools: A.2.4, A.2.9, A.10, B.5.2, C.2.2, C.26.1, F.10, G.11, RMP.5,
+  RMP.11.
 - W3C Web Annotation Data Model; IIIF Image and Presentation APIs; SWHID, ISO/IEC 18670:2025; BagIt,
   RFC 8493; PREMIS 3.0; RiC-CM 1.0; IFLA LRM.
 - Federal Rules of Evidence 901, 902(11)–(14) and 702; ACPO Good Practice Guide for Digital Evidence;

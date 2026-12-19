@@ -31,7 +31,7 @@ The one deal here, Project Bletchley, is the sample red-flag memo published at
 - `deals/bletchley/acts.yaml`, `excerpts.yaml`, `uses.yaml`: who issued or probed what and when, the
   excerpts the claims stand in and rest on, and what each excerpt shows about a claim or a finding.
 - `deals/bletchley/claims.yaml`: the AI claims register the memo prints. Each claim names the act it is
-  made in and the excerpt where it stands; its status is rebuilt from the uses aimed at it.
+  made in and the excerpt where it stands; the verdict on it is rebuilt from the uses aimed at it.
 - `deals/bletchley/findings.yaml`: the findings register. Each finding has a kind (observation, analysis,
   version, evaluation, categorical), an author, a severity, a likelihood, a confidence, a cost as
   engineers × months plus external spend, its routes into the deal, and, while it awaits the legal DD,
@@ -88,14 +88,14 @@ differs, and runs on every push. Notes never fail it.
 | engineers × months × rate of each option | the one-off cost of each option, and the finding's own cost for the recommended one |
 | the sources each finding rests on | the sources the memo prints in brackets for it |
 | the findings found by the second channel, or awaiting the legal DD | the two lists on page 9 |
-| the uses aimed at each claim that may count (pass or degrade) | its status: observed, contradicted, disputed or not verified |
+| the uses aimed at each claim that may count (pass or degrade) | the verdict on it, confirmed or refuted, or the reason why there is none |
 
 It also requires every finding named in a list, an option, a claim or a question to be in the register.
 
 ## State
 
 Checked against the red-flag memo v0.9: 68 values rebuild to what the memo states, the evidence of all 20
-findings matches the sources printed for them, the two lists on page 9 rebuild, and so does the status of
+findings matches the sources printed for them, the two lists on page 9 rebuild, and so does the verdict on
 each of the five tested claims on page 7. No hard check fails.
 
 The first run found one difference. The list of specific indemnities on page 7 of v0.9 names F7 and F17,

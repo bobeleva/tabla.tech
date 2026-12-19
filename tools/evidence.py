@@ -116,23 +116,29 @@ class Case:
         return self.folder / "data" / carrier["path"] if "path" in carrier else None
 
 
-def status(uses):
-    """A claim's status from the uses aimed at it that may count (pass or degrade).
+def verdict(claim, uses, requests):
+    """The verdict on a claim, from the uses aimed at it that may count (pass or degrade), or why it has none.
 
-    Supports and refutes are first told apart by scope. Within one scope, both make the claim disputed;
-    otherwise a refuted scope contradicts it, a supported one observes it, and none leaves it not verified.
+    Supports and refutes are first told apart by scope. A refuted scope makes the claim refuted, and a
+    supported one confirmed. The other values say why there is no verdict: within one scope the evidence goes
+    both ways (inconclusive); nobody could say what would refute the claim (not_testable); what it waits for
+    was not handed over (access_refused); or nothing that counts has been found yet (not_checked).
     """
     scopes = {}
     for u in uses:
         if u["polarity"] in ("supports", "refutes") and u.get("disposition") in COUNTING:
             scopes.setdefault(u.get("scope", ""), set()).add(u["polarity"])
     if any(len(polarities) == 2 for polarities in scopes.values()):
-        return "disputed"
+        return "inconclusive"
     if any("refutes" in polarities for polarities in scopes.values()):
-        return "contradicted"
+        return "refuted"
     if scopes:
-        return "observed"
-    return "not_verified"
+        return "confirmed"
+    if "not_testable" in claim:
+        return "not_testable"
+    if any(requests[r].get("not_received") for r in claim.get("awaits", [])):
+        return "access_refused"
+    return "not_checked"
 
 
 def references(c):
@@ -203,6 +209,8 @@ def references(c):
         need(f"{kid}", claim["excerpt"], c.excerpts, "excerpt")
         for fid in claim["findings"]:
             need(f"{kid} findings", fid, c.findings, "finding")
+        for rid in claim.get("awaits", []):
+            need(f"{kid} awaits", rid, c.requests, "request")
     for uid, use in c.uses.items():
         need(f"{uid}", use["excerpt"], c.excerpts, "excerpt")
         if use["target"] not in c.claims and use["target"] not in c.findings:
@@ -307,7 +315,7 @@ def hard(c):
         if received and before(event["at"], received):
             errors.append(f"H5 {event['id']} is dated {event['at']}, before {event['carrier']} was obtained ({received})")
 
-    # 6. A claim's status comes from its uses; several excerpts of one source are not independent.
+    # 6. The verdict on a claim comes from its uses; several excerpts of one source are not independent.
     for kid in c.claims:
         for polarity in ("supports", "refutes"):
             counted = [u for u in c.uses_of(kid) if u["polarity"] == polarity and u.get("disposition") in COUNTING]

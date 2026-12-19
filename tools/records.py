@@ -33,7 +33,7 @@ NAMES = {
     "custody": ("carrier", "by", "to"),
     "act": ("performer", "with.*", "requested_by", "recorded_in", "tests", "result.*"),
     "excerpt": ("carrier", "source", "by", "transcribed_by"),
-    "claim": ("act", "excerpt", "findings.*"),
+    "claim": ("act", "excerpt", "findings.*", "awaits.*"),
     "finding": ("author", "drafted_by", "evidence.*"),
     "use": ("excerpt", "target", "by", "drafted_by"),
     "input": ("data.normalisation.*", "data.*.finding", "data.*.findings.*"),
