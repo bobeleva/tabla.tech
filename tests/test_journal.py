@@ -1043,7 +1043,7 @@ def test_a_deal_from_request_to_the_end(tmp_path):
                              "derived_from": {"act": {"ref": rid(76)}}, "path": "notes.md", **{**closed, "held_by": mine},
                              "obtained": {"from": mine, "via": "written after the call", "at": "2026-11-11T17:00+02:00", "by": mine}}, path=__file__, record=rid(77))
         store.number(case, rid(77), "C3")
-        talk = add("source", "E3", {"name": "Interview with the CTO", "method": "interview", "origin": "seller", "gap": "no request asked for it",
+        add("source", "E3", {"name": "Interview with the CTO", "method": "interview", "origin": "seller", "gap": "no request asked for it",
                                     "printed_as": ["interview"], "as_of": "2026-11-11", "conversations": 1, "carried_by": [{"ref": rid(77)}]})
     # 7, 8. A finding, with its price, its route and the item of the method it answers.
     f1 = {"area": "Security", "title": "The gateway holds its keys in the code", "kind": "observation", "author": mine, "severity": "High",
