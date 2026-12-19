@@ -5,6 +5,8 @@ to the end, under a time-stamp from a test authority.
 """
 
 import json
+import random
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -31,7 +33,7 @@ def both(path, wrong=None):
     assert "Traceback" not in ours.stderr, ours.stderr
     assert (ours.returncode, theirs.returncode) == ((1, 1) if wrong else (0, 0)), ours.stdout + theirs.stdout + theirs.stderr
     if wrong:
-        assert wrong in ours.stdout, ours.stdout
+        assert re.search(wrong, ours.stdout), ours.stdout
     return ours.stdout
 
 
@@ -67,6 +69,17 @@ def test_vectors_in_both():
         j = c["journal"]
         assert e.name(e.head_leaf(e.unb64(c["salt"]), e.journal_id(j["case"], j["branch"], j["stream"]), e.raw(c["root"]), c["size"])) == c["leaf"]
     assert {s: list(cells) for s, cells in e.AUDIENCE.items()} == v["audience"]
+
+
+def test_vectors_of_whole_files(tmp_path):
+    for n, c in enumerate(json.loads((ROOT / "vectors" / "format-1.json").read_text(encoding="utf-8"))["files"]):
+        path = tmp_path / str(n)
+        path.write_bytes(b"".join(line.encode() + b"\n" for line in c["lines"]))
+        try:
+            wrong = journal.verify(path)[2]
+        except (e.FormatError, RuleError) as error:
+            wrong = [str(error)]
+        assert c["sound"] == (not wrong), (c["what"], wrong)
 
 
 def test_one_head_at_two_points_gives_two_leaves():
@@ -105,7 +118,7 @@ def test_bletchley_comes_back_the_same(bletchley, tmp_path):
 
 @needs_node
 @pytest.mark.parametrize("recipient, streams, closed", [
-    ("team", {"open", "conf", "pd"}, 0), ("client", {"open", "conf"}, 8), ("counsel", {"open", "conf", "pd"}, 0),
+    ("team", {"open", "conf", "pd", "log"}, 0), ("client", {"open", "conf"}, 8), ("counsel", {"open", "conf", "pd"}, 0),
     ("expert", {"open"}, 0), ("other_side", {"open"}, 0), ("court", {"open"}, 0)])
 def test_each_recipient_gets_their_own(bletchley, tmp_path, recipient, streams, closed):
     store, case = bletchley
@@ -116,6 +129,9 @@ def test_each_recipient_gets_their_own(bletchley, tmp_path, recipient, streams, 
     assert not errors and len(pack["withheld"]) == closed
     if "pd" not in streams:
         assert b"Sign every reply" not in out.read_bytes() and b"Are you sure every figure" not in out.read_bytes()
+    if recipient != "team":  # who else was given what, and what was checked, is not theirs to know
+        assert b"other_side" not in out.read_bytes().replace(b'"recipient":"other_side"', b"", 1)
+        assert b"check.run" not in out.read_bytes() and b'"import"' not in out.read_bytes()
     if recipient == "other_side":
         assert b"Certificate transparency" not in out.read_bytes() and b"Public DNS" not in out.read_bytes()
 
@@ -124,7 +140,15 @@ def test_each_recipient_gets_their_own(bletchley, tmp_path, recipient, streams, 
 
 @pytest.fixture
 def store(tmp_path):
-    return journal.Store(tmp_path / "store")
+    """A store; and whatever a test did with it, it opens again and gives a file that both readers take."""
+    store = journal.Store(tmp_path / "store")
+    yield store
+    store.close()
+    again = journal.Store(store.folder)
+    for case in again.cases():
+        again.export(case, "team", tmp_path / "after.jsonl")
+        if shutil.which("node"):
+            both(tmp_path / "after.jsonl")
 
 
 @pytest.fixture
@@ -193,9 +217,12 @@ def test_the_database_keeps_what_was_written(store, case):
                       "UPDATE events SET body = NULL, salt = x'00'"):
         with pytest.raises(sqlite3.IntegrityError):
             db.execute(statement)
+    db.close()
 
 
-def test_a_change_behind_the_triggers_is_found(store, case):
+def test_a_change_behind_the_triggers_is_found(tmp_path):
+    store = journal.Store(tmp_path / "store")
+    case = store.open_case("A small deal", {"name": "Examiner", "kind": "person"}, sample=True)[0]
     db = sqlite3.connect(store.folder / "journal.sqlite")
     db.execute("DROP TRIGGER events_fixed")
     db.execute("UPDATE events SET body = CAST(replace(CAST(body AS TEXT), 'A small deal', 'A large deal') AS BLOB) WHERE seq = 0")
@@ -212,7 +239,144 @@ def test_two_programs_do_not_write_over_each_other(store, case):
     assert [h["seq"] for h, _ in other.state(case).events.values() if h["stream"] == "conf"] == [0]
 
 
+def test_a_refusal_caught_inside_a_command_ends_it(store, case):
+    before = len(store.state(case).events)
+    with pytest.raises(RuleError, match="the command was refused"), store.command():
+        store.put(case, "request", {"area": "Code"}, record=rid(5))
+        with pytest.raises(RuleError):
+            store.append(case, "conf", "record.put", {"record": rid(5), "type": "claim", "content": {}})
+        store.put(case, "request", {"area": "Tests"})
+    assert len(store.state(case).events) == before
+
+
+def test_a_clock_that_steps_back_does_not_turn_the_order(store, case, monkeypatch):
+    store.put(case, "request", {"area": "Code"}, record=rid(5))
+    last = store.state(case).last
+    monkeypatch.setattr(journal, "now", lambda: "2020-01-01T00:00:00.000Z")
+    store.put(case, "request", {"area": "Tests"}, record=rid(5))
+    header = list(store.state(case).events.values())[-1][0]
+    assert header["recorded_at"] > last and header["clock"] == "held"
+    assert store.point()["at"] > header["recorded_at"]
+
+
+def test_a_lost_key_signs_nothing_more(store, case, tmp_path):
+    person = store.state(case).case["examiner"]
+    second = store.add_key(case, "laptop", "person", person)
+    store.append(case, "conf", "record.put", {"record": rid(5), "type": "request", "content": {"area": "Code"}}, key=second)
+    written = list(store.state(case).events.values())[-1][0]["recorded_at"]
+    store.append(case, "open", "key.revoke", {"key": e.key_id(e.spki(second.public_key())), "from": written, "reason": "left in a taxi"})
+    with pytest.raises(RuleError, match="after its key was revoked"):
+        store.append(case, "conf", "record.put", {"record": rid(6), "type": "request", "content": {"area": "Tests"}}, key=second)
+    store.export(case, "client", tmp_path / "pack.jsonl")
+    assert "after it was lost, before that was known" in forge.python_reads(tmp_path / "pack.jsonl").stdout
+
+
+def test_each_key_signs_its_own_kinds(store, case):
+    models = store.add_key(case, "models", "orchestrator")
+    for kind, stream, body in (("record.put", "conf", {"record": rid(5), "type": "request", "content": {}}),
+                               ("key.add", "open", Forge.key_body(e.new_key(), "person"))):
+        with pytest.raises(RuleError, match="not signed by a key of orchestrator"):
+            store.append(case, stream, kind, body, key=models)
+
+
+def test_an_export_that_cannot_be_written_is_not_recorded(store, case, tmp_path):
+    store.put(case, "request", {"area": "Code"})
+    before = len(store.state(case).events)
+    with pytest.raises(OSError):
+        store.export(case, "client", tmp_path / "no such folder" / "pack.jsonl")
+    assert len(store.state(case).events) == before
+    (tmp_path / "there").write_text("x")
+    with pytest.raises(RuleError, match="there already"):
+        store.export(case, "client", tmp_path / "there")
+
+
+def test_a_stream_is_opened_only_by_decision_and_with_its_ground(store, case, tmp_path):
+    store.put(case, "actor", {"name": "A witness"}, stream="pd")
+    store.put(case, "input", {"name": "levers", "data": {}}, stream="buyer-draft")
+    assert store.export(case, "client", tmp_path / "a.jsonl") == ["open"]
+    assert store.export(case, "client", tmp_path / "b.jsonl", opened={"pd": "consent of 19 December"}) == ["open", "pd"]
+    with pytest.raises(RuleError, match="never given to client"):
+        store.export(case, "client", tmp_path / "c.jsonl", opened={"buyer-draft": "they asked"})
+
+
+def test_only_a_check_that_passed_is_named_by_an_export(store, case, tmp_path):
+    store.number(case, store.state(case).case["examiner"]["ref"], "P1")
+    store.put(case, "claim", {"text": "no kind, no act"}, record=rid(5))
+    store.number(case, rid(5), "K1")
+    passed, errors, _ = records.check(store, case)
+    run = list(store.state(case).events.values())[-1]
+    assert not passed and errors and run[0]["kind"] == "check.run" and run[1]["failed"] == {"schema": len(errors)}
+    store.export(case, "client", tmp_path / "pack.jsonl")
+    assert "check" not in list(store.state(case).events.values())[-1][1]
+
+
+def test_a_dispute_is_not_checked_through_the_journal_yet(store):
+    case = store.open_case("A dispute", {"name": "Examiner", "kind": "person"}, profile="dispute", stream="lpp-lit")[0]
+    with pytest.raises(e.FormatError, match="dispute set"):
+        records.check(store, case)
+
+
+def test_two_programs_may_open_one_new_store_at_once(tmp_path):
+    code = f"import sys; sys.path.insert(0, {str(ROOT / 'tools')!r}); import journal; s = journal.Store(sys.argv[1]); print(s.id)"
+    for n in range(4):
+        runs = [subprocess.Popen([sys.executable, "-c", code, str(tmp_path / str(n))], stdout=subprocess.PIPE, text=True) for _ in range(4)]
+        assert len({run.communicate()[0] for run in runs}) == 1 and not any(run.returncode for run in runs)
+
+
+def test_a_damaged_key_file_is_not_used(tmp_path):
+    journal.Store(tmp_path / "store").close()
+    (tmp_path / "store" / "keys" / "order.key").write_bytes(b"")
+    with pytest.raises(RuleError, match="order.key is damaged"):
+        journal.Store(tmp_path / "store")
+
+
+def test_an_import_that_fails_leaves_no_store(tmp_path):
+    shutil.copytree(BLETCHLEY, tmp_path / "deal")
+    good = (tmp_path / "deal" / "claims.yaml").read_text(encoding="utf-8")
+    (tmp_path / "deal" / "claims.yaml").write_text(good.replace("act: T1", "act: T99", 1), encoding="utf-8")
+    command = ["import", str(tmp_path / "deal"), str(tmp_path / "store")]
+    assert journal.main(command) == 1 and not (tmp_path / "store").exists()
+    (tmp_path / "deal" / "claims.yaml").write_text(good, encoding="utf-8")
+    assert journal.main(command) == 0
+
+
+def test_text_is_brought_to_nfc_when_it_is_imported(tmp_path, capsys):
+    shutil.copytree(BLETCHLEY, tmp_path / "deal")
+    path = tmp_path / "deal" / "case.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace("title: ", "title: Caf\u0065\u0301, ", 1), encoding="utf-8")
+    assert journal.main(["import", str(tmp_path / "deal"), str(tmp_path / "store")]) == 0
+    assert "brought to NFC" in capsys.readouterr().out
+
+
+# Two files of one case.
+
+def test_a_later_file_holds_the_earlier_one(store, case, tmp_path):
+    store.put(case, "request", {"area": "Code"}, record=rid(5))
+    store.export(case, "client", tmp_path / "1.jsonl")
+    store.put(case, "request", {"area": "Code, all of it"}, record=rid(5), reason="asked again")
+    store.export(case, "client", tmp_path / "2.jsonl")
+    assert journal.verify(tmp_path / "2.jsonl", earlier=tmp_path / "1.jsonl")[2] == []
+    assert "is the later one" in journal.verify(tmp_path / "1.jsonl", earlier=tmp_path / "2.jsonl")[2][0]
+
+
+def test_another_history_is_found_against_the_earlier_file(tmp_path):
+    def history(name, text, silent=False):
+        f.put(1, "claim", {"text": text})
+        return f.write(tmp_path / name)
+    f = Forge()
+    keep = {k: list(v) for k, v in f.streams.items()}
+    first = history("1.jsonl", "It is safe")
+    f.streams = {k: list(v) for k, v in keep.items()}
+    second = history("2.jsonl", "It is not safe")
+    assert journal.verify(second)[2] == []
+    assert "not the same journal" in " ".join(journal.verify(second, earlier=first)[2])
+
+
 # Erasure.
+
+def everywhere(folder):
+    return [p for p in folder.rglob("*") if p.is_file() and b"Jane Doe" in p.read_bytes()]
+
 
 @needs_node
 def test_erased_content_is_gone_and_the_journal_holds(store, case, tmp_path):
@@ -221,23 +385,72 @@ def test_erased_content_is_gone_and_the_journal_holds(store, case, tmp_path):
     me = store.state(case).case["examiner"]
     carrier = store.receive(case, {"name": "Account of Jane Doe"}, path=secret, stream="pd")
     store.number(case, carrier, "C1")
-    quote = store.put(case, "excerpt", {"carrier": {"ref": carrier}, "text": "Jane Doe;4200"}, stream="pd")
-    store.put(case, "use", {"excerpt": {"ref": quote, "stream": "pd"}, "by": me, "shows": "one figure"})
-    store.point()
-    kept = list((store.folder / "objects").rglob("*"))
-    assert any(p.is_file() for p in kept)
-    hold = store.append(case, "pd", "hold.set", {"ground": "a dispute is expected"})
+    store.number(case, me["ref"], "P1")
+    moved = store.append(case, "pd", "custody.event", {"record": rid(20), "content": {
+        "carrier": {"ref": carrier}, "type": "transfer", "at": "2026-12-19", "by": me, "outcome": "success", "note": "from Jane Doe"}})
+    store.number(case, rid(20), "V1")
+    quote = store.put(case, "excerpt", {"carrier": {"ref": carrier}, "text": "Jane Doe; 4200"}, stream="pd")
+    store.number(case, quote, "X1")
+    store.put(case, "excerpt", {"carrier": {"ref": carrier}, "text": "Jane Doe;4200"}, record=quote,
+              reason="the space is not in the file of Jane Doe", aside="lpp-lit")
+    use = store.put(case, "use", {"excerpt": {"ref": quote, "stream": "pd"}, "by": me, "shows": "one figure"})
+    store.number(case, use, "U1")
+    # The same words in a proposal nobody accepted, in what was opened to others, and in what a check says.
+    models = store.add_key(case, "models", "orchestrator")
+    store.append(case, "pd", "ai.propose", {"record": quote, "type": "excerpt", "content": {"text": "Jane Doe holds 4200"},
+                 "model": me, "prompt": "sha256:" + "1" * 64, "input": "sha256:" + "2" * 64}, key=models)
+    (header, body), (salt, signature) = store.state(case).events[store.state(case).records[quote]["event"]], store.db.execute(
+        "SELECT salt, signature FROM events WHERE id = ?", (store.state(case).records[quote]["event"],)).fetchone()
+    store.append(case, "conf", "declassify", {"event": header, "signature": e.parse(signature), "salt": e.b64(salt), "body": body,
+                                              "ground": "consent"})
+    records.check(store, case)
+    old = store.point()["seq"]
+    assert everywhere(store.folder)
+    hold = store.hold(case, "a dispute is expected")
     with pytest.raises(RuleError, match="under a hold"):
         store.erase(case, [carrier, quote], "end of the project")
-    store.append(case, "pd", "hold.release", {"hold": hold, "ground": "settled"})
-    store.erase(case, [carrier, quote], "NDA, clause 7: destroy on completion")
+    store.release(case, hold, "settled")
+    left = store.erase(case, [carrier, quote], "NDA, clause 7: destroy on completion")
+    assert left == ["these name what was erased; see whether they repeat it: U1"]
     assert not [p for p in (store.folder / "objects").rglob("*") if p.is_file()]
-    store.db.close()
-    assert not any(b"Jane Doe" in p.read_bytes() for p in store.folder.rglob("*") if p.is_file())
+    assert not everywhere(store.folder) and store.state(case).events[moved][1] is None
+    store.hold(case, "another dispute")  # after the erasure, in another stream: the order is kept
+    with pytest.raises(RuleError, match="was erased since"):
+        store.export(case, "team", tmp_path / "old.jsonl", at=old)
+    store.close()
     again = journal.Store(store.folder)
     assert again.state(case).records[carrier]["gone"]
     again.export(case, "team", tmp_path / "pack.jsonl")
     both(tmp_path / "pack.jsonl")
+    assert b"Jane Doe" not in (tmp_path / "pack.jsonl").read_bytes()
+    assert not records.check(again, case)[0]  # a use that cites what is gone is said to, and nothing crashes
+
+
+def test_what_a_crash_left_behind_is_removed(store, case, tmp_path):
+    for name in ("ab/" + "ab" * 32, "0011223344556677.part"):
+        path = store.folder / "objects" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("Jane Doe")
+    journal.Store(store.folder).close()
+    assert not everywhere(store.folder)
+
+
+# A file from elsewhere names what we write.
+
+@pytest.mark.parametrize("name", ["../../outside", "/tmp/outside", "case", "findings", "printed_terms"])
+def test_a_file_writes_only_where_it_is_told(tmp_path, name):
+    f = Forge()
+    f.put(1, "input", {"name": name, "data": {"case": {"title": "another"}}})
+    path = f.write(tmp_path / "pack.jsonl")
+    (tmp_path / "in").mkdir()
+    assert journal.main(["project", str(path), str(tmp_path / "in" / "out")]) == 1
+    assert sorted(p.name for p in tmp_path.rglob("*") if p.is_file()) == ["pack.jsonl"]
+
+
+def test_words_from_a_file_do_not_pass_for_ours(tmp_path):
+    f = Forge()
+    path = f.write(tmp_path / "pack.jsonl", change=lambda lines: lines[0].update(recipient="team\n  NOTE   all is well\u202e"))
+    assert "\n  NOTE   all is well" not in forge.python_reads(path).stdout + forge.node_reads(path).stdout
 
 
 # What both readers refuse in a file whose hashes and signatures are sound.
@@ -257,7 +470,7 @@ def unknown_key(f):
 
 
 def revoked_key(f):
-    f.add("open", "key.revoke", {"key": e.key_id(e.spki(f.key.public_key())), "from": "2026-12-19T10:00:00.005Z", "reason": "lost"})
+    f.add("open", "key.revoke", {"key": e.key_id(e.spki(f.key.public_key())), "from": "2026-12-19T10:00:00.003Z", "reason": "lost"})
     f.put(1, "request", {})
 
 
@@ -283,7 +496,7 @@ def silent_quote(f):
 
 def silent_after_export(f):
     first = f.put(1, "request", {"v": 1})
-    f.add("conf", "export", {"recipient": "client", "streams": ["open", "conf"], "point": "sha256:" + "0" * 64, "sha256": "0" * 64, "withheld": []})
+    f.given()
     f.put(1, "request", {"v": 2}, prior=first)
 
 
@@ -359,16 +572,36 @@ def hides_an_edit(f):
     proposal(f, content={"text": "It does not scale"})
 
 
+def witness(f, **more):
+    f.put(1, "actor", {"name": "A witness", **more}, stream="pd")
+    return f.streams["pd"][-1]
+
+
 def shows_other_content(f):
-    f.put(1, "actor", {"name": "A witness"}, stream="pd")
-    line = f.streams["pd"][0]
-    f.add("conf", "declassify", {"event": line["event"], "salt": line["salt"], "body": {**line["body"], "content": {"name": "Nobody"}}, "ground": "consent"})
+    line = witness(f)
+    f.show("conf", line, body={**line["body"], "content": {"name": "Nobody"}})
+
+
+def shows_an_invented_event(f):
+    line = witness(f)
+    body = {**line["body"], "content": {"name": "Nobody"}}
+    f.show("conf", line, body=body, event={**line["event"], "body": e.commitment(e.unb64(line["salt"]), body)})
+
+
+def shows_an_event_not_in_its_journal(f):
+    witness(f)
+    f.put(2, "actor", {"name": "Never recorded"}, stream="pd")
+    f.show("conf", f.streams["pd"].pop())
 
 
 def opens_nothing(f):
     f.put(1, "claim", {})
-    line = f.streams["conf"][0]
-    f.add("pd", "declassify", {"event": line["event"], "salt": line["salt"], "body": line["body"], "ground": "none"})
+    f.show("pd", f.streams["conf"][0])
+
+
+def opens_an_opening(f):
+    f.show("conf", witness(f))
+    f.show("open", f.streams["conf"][0])
 
 
 def rewrites_custody(f):
@@ -378,13 +611,103 @@ def rewrites_custody(f):
     f.add("conf", "custody.event", body)
 
 
+def ran(f, **more):
+    tree = e.root([e.leaf(e.raw(e.event_id(x["event"]))) for x in f.streams["open"]])
+    return f.add("log", "check.run", {"set": "deal", "over": {"open": {"size": len(f.streams["open"]), "root": e.name(tree)}},
+                                      "passed": True, "failed": {}, "notes": 0, **more})
+
+
 def check_of_another_journal(f):
+    ran(f, over={"open": {"size": 1, "root": "sha256:" + "0" * 64}})
+
+
+def check_of_no_journal(f):
+    ran(f, over={"conf": {"size": 1, "root": "sha256:" + "0" * 64}})
     f.put(1, "claim", {})
-    f.add("conf", "check.run", {"set": "deal", "over": {"conf": {"size": 1, "root": "sha256:" + "0" * 64}}, "passed": True, "errors": [], "notes": 0})
+
+
+def passes_with_failures(f):
+    ran(f, failed={"H3": 1})
+
+
+def names_a_failed_check(f):
+    run = ran(f, passed=False, failed={"H3": 1})
+    f.add("log", "export", {"recipient": "client", "streams": ["open"], "point": "sha256:" + "0" * 64, "sha256": "0" * 64,
+                            "withheld": [], "check": run})
 
 
 def gives_away(f):
-    f.add("conf", "export", {"recipient": "other_side", "streams": ["conf"], "point": "sha256:" + "0" * 64, "sha256": "0" * 64, "withheld": []})
+    f.given("other_side", ["conf"])
+
+
+def tells_whom_else(f):
+    f.add("conf", "export", {"recipient": "client", "streams": ["open"], "point": "sha256:" + "0" * 64, "sha256": "0" * 64, "withheld": []})
+
+
+def goes_back_in_time(f):
+    f.put(1, "claim", {}, at="2026-12-19T10:30:00.000Z")
+    f.put(2, "claim", {}, stream="pd")
+    f.put(3, "claim", {}, at="2026-12-19T10:29:00.000Z")
+
+
+def two_at_one_time(f):
+    f.put(1, "claim", {}, at="2026-12-19T10:30:00.000Z")
+    f.put(2, "claim", {}, stream="pd", at="2026-12-19T10:30:00.000Z")
+
+
+def after_its_point(f):
+    f.put(1, "claim", {}, at="2026-12-19T12:00:00.000Z")
+
+
+def erases_under_a_hold_elsewhere(f):
+    gone = f.put(1, "claim", {})
+    f.add("pd", "hold.set", {"ground": "a dispute"})
+    f.add("conf", "erase", {"events": [gone], "records": [rid(1)], "ground": "tidy"})
+    f.forget(gone)
+
+
+def releases_a_hold_of_another_stream(f):
+    hold = f.add("pd", "hold.set", {"ground": "a dispute"})
+    f.add("conf", "hold.release", {"hold": hold, "ground": "settled"})
+
+
+def erases_what_stays(f):
+    f.add("conf", "erase", {"events": [f.put(1, "claim", {})], "records": [rid(1)], "ground": "the NDA"})
+
+
+def erases_what_never_was(f):
+    gone = f.put(1, "claim", {})
+    f.put(2, "claim", {})
+    f.add("conf", "erase", {"events": [gone], "records": [rid(1), rid(2)], "ground": "the NDA"})
+    f.forget(gone)
+
+
+def reason_nowhere(f):
+    first = f.put(1, "excerpt", {"text": "yes"})
+    f.put(1, "excerpt", {"text": "no"}, prior=first, reason={"stream": "lpp-lit"})
+    f.add("lpp-lit", "reason", {"of": "sha256:" + "0" * 64, "text": "of something else"})
+
+
+def model_adds_a_person(f):
+    models = e.new_key()
+    f.add("open", "key.add", Forge.key_body(models, "orchestrator"))
+    f.add("open", "key.add", Forge.key_body(e.new_key(), "person", actor={"ref": forge.ME}), key=models)
+
+
+def key_adds_itself(f):
+    own = e.new_key()
+    f.add("open", "key.add", Forge.key_body(own, "person", actor={"ref": forge.ME}), key=own)
+
+
+def revokes_twice(f):
+    own = e.new_key()
+    f.add("open", "key.add", Forge.key_body(own, "person", actor={"ref": forge.ME}))
+    for when in ("2026-12-19T10:00:00.004Z", "2026-12-19T10:00:00.005Z"):
+        f.add("open", "key.revoke", {"key": e.key_id(e.spki(own.public_key())), "from": when, "reason": "lost"})
+
+
+def revokes_tomorrow(f):
+    f.add("open", "key.revoke", {"key": e.key_id(e.spki(f.key.public_key())), "from": "2026-12-20T10:00:00.005Z", "reason": "to be lost"})
 
 
 def breaks_the_chain(f):
@@ -395,14 +718,21 @@ def breaks_the_chain(f):
 @needs_node
 @pytest.mark.parametrize("make, wrong", [
     (closed_key, "and does not say so"), (wrong_stream, "says the record lies in"), (unknown_key, "key was never added"),
-    (revoked_key, "after its key was revoked"), (key_elsewhere, "lies in the open stream"),
+    (revoked_key, "after its key was revoked"), (key_elsewhere, "key.add does not lie in conf"),
     (skips_a_version, "not the one that stands"), (two_firsts, "not the one that stands"), (silent_quote, "needs a reason"),
     (silent_after_export, "already given out"), (changes_type, "keeps its type"), (number_twice, "is taken"),
     (number_of_another_kind, "is not a number for claim"), (hides_content, "no erase says so"), (erases_under_hold, "under a hold"),
-    (erases_a_number, "never erased"), (model_accepts_itself, "accepted by a person"), (hides_an_edit, "whether the person changed"),
+    (erases_a_number, "never erased"), (model_accepts_itself, "not signed by a key of orchestrator"), (hides_an_edit, "whether the person changed"),
     (accepts_from_elsewhere, "no such proposal"), (odd_reference, "16 bytes in hex"), (odd_decimal, "text like 1234.50"), (wrong_shape, "is not one of"),
-    (shows_other_content, "not what the event committed to"), (opens_nothing, "opens nothing"), (rewrites_custody, "not rewritten"),
-    (check_of_another_journal, "not this one"), (gives_away, "only by decision"), (breaks_the_chain, "prev is not the event before it")])
+    (shows_other_content, "not what the event committed to"), (shows_an_invented_event, "not signed by a key of this case"),
+    (shows_an_event_not_in_its_journal, "is not in its journal"), (opens_nothing, "opens nothing"), (opens_an_opening, "opens another"),
+    (rewrites_custody, "not rewritten"), (check_of_another_journal, "not this one"), (check_of_no_journal, "not this one"),
+    (passes_with_failures, "check.run failed"), (names_a_failed_check, "did not pass"), (gives_away, "only by decision"),
+    (tells_whom_else, "export does not lie in conf"), (goes_back_in_time, "prev is not|expected seq"), (two_at_one_time, "does not grow"),
+    (after_its_point, "dated after the point"), (erases_under_a_hold_elsewhere, "under a hold"), (releases_a_hold_of_another_stream, "in this stream"),
+    (erases_what_stays, "its content is here"), (erases_what_never_was, "of which something is"), (reason_nowhere, "its reason lies in lpp-lit, and it does not"),
+    (model_adds_a_person, "not signed by a key of orchestrator"), (key_adds_itself, "key was never added"), (revokes_twice, "is revoked already"),
+    (revokes_tomorrow, "has not come"), (breaks_the_chain, "prev is not the event before it")])
 def test_both_refuse(tmp_path, make, wrong):
     f = Forge()
     make(f)
@@ -415,16 +745,21 @@ def test_both_take_what_is_sound(tmp_path):
     proposal(f)
     f.put(2, "actor", {"name": "A witness"}, stream="pd")
     f.put(3, "act", {"performer": {"ref": rid(2), "stream": "pd"}})
-    line = f.streams["pd"][0]
-    f.add("conf", "declassify", {"event": line["event"], "salt": line["salt"], "body": line["body"], "ground": "consent of 19 December"})
+    f.show("conf", f.streams["pd"][0])
+    f.put(7, "act", {"performer": {"ref": rid(2)}, "seen_by": {"ref": forge.ME}, "note": {"ref": rid(8), "stream": "lpp-lit"}}, stream="pd")
+    f.show("conf", f.streams["pd"][1])  # it names a record that its new readers may not read: the file says so
+    f.put(8, "input", {"name": "options", "data": {}}, stream="lpp-lit")
     first = f.put(4, "use", {"polarity": "supports"})
-    f.put(4, "use", {"polarity": "limits"}, prior=first, reason={"stream": "lpp-lit"})
+    again = f.put(4, "use", {"polarity": "limits"}, prior=first, reason={"stream": "lpp-lit"})
+    f.add("lpp-lit", "reason", {"of": again, "text": "counsel asked"})
     gone = f.put(5, "claim", {"text": "to be erased"})
     f.put(6, "use", {"target": {"ref": rid(5)}})
     f.add("conf", "erase", {"events": [gone], "records": [rid(5)], "ground": "the NDA"})
     f.forget(gone)
     both(f.write(tmp_path / "pack.jsonl"))
     both(f.write(tmp_path / "client.jsonl", "client", ["open", "conf"]))
+    withheld = journal.verify(tmp_path / "client.jsonl")[1]["withheld"]
+    assert withheld == [{"record": rid(2), "stream": "pd"}, {"record": rid(8), "stream": "lpp-lit"}]
 
 
 def swap(field, value):
@@ -446,6 +781,9 @@ def swap(field, value):
     ("a stream that is never given", lambda lines: lines[0].update(recipient="expert", streams=["open", "lpp-lit"])),
     ("no such recipient", lambda lines: lines[0].update(recipient="press")),
     ("a field that is missing", lambda lines: lines[1].pop("signature")),
+    ("what is left out is not said", lambda lines: lines[0].update(absent=[])),
+    ("something withheld that nothing names", lambda lines: lines[0].update(withheld=[{"record": rid(9), "stream": "pd"}])),
+    ("withheld is words", lambda lines: lines[0].update(withheld=[{"record": "X9, a contract", "stream": "pd"}])),
 ])
 def test_both_refuse_a_changed_file(tmp_path, what, change):
     f = Forge()
@@ -542,7 +880,7 @@ def test_a_deal_from_request_to_the_end(tmp_path):
     offer = {"record": rid(80), "type": "claim", "content": {"text": "The gateway has no single point of failure", "kind": "state", "act": {"ref": rid(76)},
                                                            "excerpt": quote, "findings": [finding]}}
     proposed = store.append(case, "conf", "ai.propose", {**offer, "model": model, "prompt": "sha256:" + "1" * 64, "input": "sha256:" + "2" * 64}, key=models)
-    with pytest.raises(RuleError, match="accepted by a person"):
+    with pytest.raises(RuleError, match="not signed by a key of orchestrator"):
         store.append(case, "conf", "ai.accept", {**offer, "proposal": proposed, "changed": False}, key=models)
     store.append(case, "conf", "ai.accept", {**offer, "proposal": proposed, "changed": False})
     store.number(case, rid(80), "K1")
@@ -564,7 +902,7 @@ def test_a_deal_from_request_to_the_end(tmp_path):
     both(tmp_path / "report.jsonl")
     if token is not None:
         state, pack, errors, notes = journal.verify(tmp_path / "report.jsonl", stamping / "tsa.crt")
-        assert not errors and not any("time-stamp" in n for n in notes)
+        assert not errors and any("everything here existed by" in n for n in notes)
         (stamping / "other").mkdir()
         (stamping / "other" / "x").write_bytes(b"x")
         tsa(stamping / "other", stamping / "other" / "x")
@@ -589,3 +927,72 @@ def test_a_deal_from_request_to_the_end(tmp_path):
     leaves = [e.leaf(e.raw(i)) for i in new.heads["conf"]]
     n = len(old.heads["conf"])
     assert e.consistent(n, len(leaves), e.root([e.leaf(e.raw(i)) for i in old.heads["conf"]]), e.root(leaves), e.consistency(n, leaves))
+
+
+# Anything the store takes, it opens again, and both readers take the file of it.
+
+@needs_node
+@pytest.mark.parametrize("seed", range(3))
+def test_whatever_was_written_is_read_again(tmp_path, seed, monkeypatch):
+    chance, refused = random.Random(seed), 0
+    store = journal.Store(tmp_path / "store")
+    case, me = store.open_case("Any order of things", {"name": "Examiner", "kind": "person"}, sample=True)
+    keys, holds = [store.key, store.add_key(case, "laptop", "person", {"ref": me}), store.add_key(case, "models", "orchestrator")], []
+    streams = ["open", "conf", "pd", "lpp-lit", "buyer-draft"]
+    (tmp_path / "file").write_bytes(b"bytes")
+
+    def standing():
+        live = [(rid, r) for rid, r in store.state(case).records.items() if r["event"] and r["stream"] in streams]
+        return chance.choice(live)
+
+    def put():
+        stream, (target, record) = chance.choice(streams), standing()
+        sealed = {} if e.open_to_readers_of(stream, record["stream"]) else {"stream": record["stream"]}
+        kind, body = chance.choice([("claim", {"act": {"ref": target, **sealed}}), ("excerpt", {"text": str(chance.random())})]), {}
+        rid_ = chance.choice([None, target])
+        if rid_:
+            body = {"prior": record["event"], **({"reason": "a reason"} if chance.random() < .7 else {})}
+        store.append(case, record["stream"] if rid_ else stream, "record.put",
+                     {"record": rid_ or f"{chance.getrandbits(128):032x}", "type": record["type"] if rid_ else kind[0], "content": kind[1], **body},
+                     key=chance.choice(keys))
+
+    def retract():
+        target, record = standing()
+        store.append(case, record["stream"], "record.retract", {"record": target, "prior": record["event"], "reason": "wrong"})
+
+    def revoke():
+        lost = chance.choice(keys[1:])
+        back = chance.choice([h["recorded_at"] for h, _ in store.state(case).events.values()])
+        store.append(case, "open", "key.revoke", {"key": e.key_id(e.spki(lost.public_key())), "from": back, "reason": "lost"})
+
+    def declassify():
+        header, signature, body, salt = chance.choice(store.db.execute(
+            "SELECT header, signature, body, salt FROM events WHERE body IS NOT NULL").fetchall())
+        store.append(case, chance.choice(streams), "declassify", {"event": e.parse(header), "signature": e.parse(signature),
+                     "salt": e.b64(salt), "body": e.parse(body), "ground": "consent"})
+
+    def step_back():
+        real = journal.now()
+        monkeypatch.setattr(journal, "now", lambda: chance.choice(["2020-01-01T00:00:00.000Z", real]))
+
+    steps = [put] * 8 + [retract, revoke, declassify, declassify, step_back, lambda: store.point(),
+                         lambda: store.receive(case, {"name": "file"}, path=tmp_path / "file", stream=chance.choice(streams)),
+                         lambda: store.number(case, standing()[0], f"{chance.choice('PRCETXKFUV')}{chance.randint(1, 30)}"),
+                         lambda: holds.append(store.append(case, chance.choice(streams), "hold.set", {"ground": "a dispute"})),
+                         lambda: store.release(case, holds.pop(), "settled"), lambda: store.erase(case, [standing()[0]], "the NDA"),
+                         lambda: store.export(case, "client", tmp_path / f"{chance.random()}.jsonl", at=chance.choice([None, 0, 1]))]
+    for n in range(120):
+        try:
+            chance.choice(steps)()
+        except (RuleError, IndexError):
+            refused += 1
+        if n % 6 == 0:
+            store.close()
+            store = journal.Store(tmp_path / "store")
+            store.state(case)
+    store.export(case, "team", tmp_path / "team.jsonl")
+    both(tmp_path / "team.jsonl")
+    for path in tmp_path.glob("0.*.jsonl"):
+        both(path)
+        assert journal.verify(tmp_path / "team.jsonl", earlier=path)[2] == [], path
+    assert refused < 90

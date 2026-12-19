@@ -4,9 +4,9 @@
 //   node verify/verify.mjs FILE              check an exported file
 //   node verify/verify.mjs --vectors FILE    check the test vectors of the format
 //
-// It reads the shapes of the bodies from schema/journal.schema.json, as the document tells every reader to.
-// The format is docs/event-format.md. What this reader does not do: the RFC 3161 token is only reported;
-// check it with openssl, as the document says.
+// It reads the shapes from schema/*.json, as the document tells every reader to. The format is
+// docs/event-format.md. Two things it leaves to the other reader: whether an authority signed the RFC 3161
+// token (here it is only read, to see that it is over this point), and comparing a file with an earlier one.
 
 import { createHash, createPublicKey, verify as check } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -18,8 +18,12 @@ const refuse = (why) => { throw new Refused(why); };
 
 // Bytes.
 
+const { later } = JSON.parse(readFileSync(new URL("../schema/unicode.json", import.meta.url), "utf8"));
+const UNKNOWN = new RegExp(`[\\p{Cn}${later.split(" ").map((r) => r.split("-").map((c) => `\\u{${c}}`).join("-")).join("")}]`, "u");
+
 function text(s) {
   if (!s.isWellFormed()) refuse("half of a surrogate pair");
+  if (UNKNOWN.test(s)) refuse("a character Unicode 15.1 does not assign");
   if (s.normalize("NFC") !== s) refuse("not in NFC");
   return JSON.stringify(s);
 }
@@ -59,6 +63,7 @@ const base = (s) => {
   const b = Buffer.from(s, "base64url");
   return b.toString("base64url") === s ? b : refuse("not base64url");
 };
+const same = (a, b) => write(a) === write(b);
 const eventId = (header) => named(labelled("event", write(header)));
 const commitment = (salt, body) => (salt.length === 32 ? named(labelled("body", salt, write(body))) : refuse("a salt is 32 bytes"));
 const journalId = (c, branch, stream) => labelled("journal", write({ case: c, branch, stream }));
@@ -110,33 +115,17 @@ function holds(key, digest, signature) {
 const READERS = ["team", "client", "counsel", "expert", "other_side", "court"];
 const READS = {
   open: "yyyyyy", "lpp-advice": "yyynnn", "lpp-lit": "yyynnn", wp: "yyynyn", conf: "yyyddd", pd: "ydyddd",
-  "expert-draft": "yyyynn", court: "dddddy", "view-only": "ydddyd", "clean-team": "dnydyd", "buyer-draft": "yndnnn",
+  "expert-draft": "yyyynn", court: "dddddy", "view-only": "ydddyd", "clean-team": "dnydyd", "buyer-draft": "yndnnn", log: "ynnnnd",
 };
 const reads = (who, stream) => READS[stream][READERS.indexOf(who)] ?? refuse(`no such recipient: ${who}`);
 const nested = (stream, target) => READERS.every((who) => reads(who, stream) !== "y" || reads(who, target) === "y");
 
-// Headers.
+// Headers. Their shape is in the schema; what it cannot say is here.
 
-const FIELDS = ["v", "case", "branch", "stream", "seq", "kind", "author", "recorded_at", "clock", "core", "schema", "body"];
-const KINDS = ["case.create", "key.add", "key.revoke", "custody.receive", "custody.event", "record.put", "record.retract",
-  "reason", "number.assign", "check.run", "export", "case.conclude", "hold.set", "hold.release", "erase", "declassify",
-  "access", "ai.propose", "ai.accept", "import"];
-const NEVER_ERASED = ["case.create", "key.add", "key.revoke", "number.assign", "export", "hold.set", "hold.release", "erase", "case.conclude"];
+const NEVER_ERASED = ["case.create", "key.add", "key.revoke", "number.assign", "export", "check.run", "hold.set", "hold.release", "erase", "case.conclude"];
 const LETTER = { actor: /^P/, request: /^R/, carrier: /^C/, source: /^E/, act: /^T/, excerpt: /^X/, claim: /^K/, finding: /^[A-JL-Z]/, use: /^U/, custody: /^V/ };
-
-function checkHeader(h) {
-  const extra = Object.keys(h).filter((k) => !FIELDS.includes(k) && k !== "prev" && k !== "merged");
-  if (extra.length || FIELDS.some((k) => !(k in h))) refuse("a header has the wrong fields");
-  if (h.v !== "tabla-event/1") refuse(`version ${h.v}`);
-  if (!HEX16.test(h.case)) refuse("case is 16 bytes in hex");
-  if (h.branch !== "main" && !HEX16.test(h.branch)) refuse("branch is main or 16 bytes in hex");
-  if (!Object.hasOwn(READS, h.stream)) refuse(`no such stream: ${h.stream}`);
-  if (!Number.isSafeInteger(h.seq) || h.seq < 0 || !Number.isSafeInteger(h.schema) || h.schema < 1) refuse("seq or schema");
-  if ("prev" in h !== h.seq > 0) refuse("prev is there from seq 1 on, and only then");
-  [h.author, h.core, h.body, ...("prev" in h ? [h.prev] : []), ...(h.merged ?? [])].forEach(raw);
-  if (typeof h.recorded_at !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(h.recorded_at)) refuse("recorded_at");
-  if (typeof h.kind !== "string" || !h.kind || typeof h.clock !== "string" || !h.clock) refuse("kind or clock");
-}
+const SIGNS = { person: (kind) => kind !== "ai.propose", orchestrator: (kind) => ["ai.propose", "access"].includes(kind),
+  core: (kind) => ["check.run", "export", "import", "access", "number.assign"].includes(kind) };
 
 function* refs(v) {
   if (Array.isArray(v)) for (const x of v) yield* refs(x);
@@ -194,6 +183,36 @@ function fits(value, schema, file) {
   return Object.keys(schema).every((k) => (KEYWORDS[k] ?? (() => { throw new Error(`schema keyword ${k} is not known here`); }))(value, schema[k], schema, file));
 }
 
+const shaped = (value, name, where) => {
+  if (!fits(value, { $ref: `journal.schema.json#/$defs/${name}` }, "journal.schema.json")) refuse(`${where}: not the shape of ${name}`);
+};
+
+// What an RFC 3161 response is over: down the DER to the TSTInfo, by its place and not by search.
+
+function imprint(der) {
+  const at = (buffer, tag) => {
+    if (buffer.length < 2 || (tag !== undefined && buffer[0] !== tag)) refuse("not an RFC 3161 response");
+    let length = buffer[1], start = 2;
+    if (length > 127) {
+      start += length & 127;
+      if (start > 6 || start > buffer.length) refuse("not an RFC 3161 response");
+      length = buffer.readUIntBE(2, start - 2);
+    }
+    if (start + length > buffer.length) refuse("not an RFC 3161 response");
+    return { in: buffer.subarray(start, start + length), next: buffer.subarray(start + length) };
+  };
+  const response = at(der, 0x30);
+  if (response.next.length) refuse("not an RFC 3161 response");
+  const content = at(at(response.in, 0x30).next, 0x30).in;             // after the status: ContentInfo
+  const signed = at(at(at(content, 0x06).next, 0xa0).in, 0x30).in;     // SignedData
+  const info = at(at(at(signed, 0x02).next, 0x31).next, 0x30).in;      // after the version and the digests: what is signed
+  const stamp = at(at(at(at(info, 0x06).next, 0xa0).in, 0x04).in, 0x30).in;
+  const over = at(at(at(stamp, 0x02).next, 0x06).next, 0x30).in;       // after the version and the policy: the imprint
+  const how = at(over, 0x30);
+  if (at(how.in, 0x06).in.toString("hex") !== "608648016503040201") refuse("the time-stamp is not over SHA-256");
+  return at(how.next, 0x04).in;
+}
+
 // A file.
 
 export function verifyFile(bytes) {
@@ -202,194 +221,254 @@ export function verifyFile(bytes) {
   const ends = [];
   for (let i = bytes.indexOf(10); i !== -1; i = bytes.indexOf(10, i + 1)) ends.push(i);
   const lines = ends.map((end, i) => read(bytes.subarray(i ? ends[i - 1] + 1 : 0, end)));
+  if (lines.length < 5) refuse("the file is cut short");
   const [pack, pointed] = lines, last = lines[lines.length - 1];
-  if (lines.length < 5 || !last.seal || Object.keys(last).length !== 1) refuse("the file is cut short");
-  if (pack.pack !== "tabla-pack/1" || Object.keys(pack).sort().join() !== "case,deployment,pack,recipient,streams,withheld") refuse("not a tabla-pack/1");
+  shaped(pack, "pack.first", "line 1");
+  shaped(pointed, "pack.point", "line 2");
+  shaped(last, "pack.seal", "the last line");
 
   const home = keyOf(pack.deployment.spki), point = pointed.point;
   const before = bytes.subarray(0, ends[ends.length - 2] + 1);
   say(last.seal.key === home.id && holds(home.key, named(labelled("pack", before)), last.seal), "the seal of the file does not hold");
-  say(point.v === "tabla-point/1" && point.deployment === pack.deployment.id, "the point is of another deployment");
+  say(point.deployment === pack.deployment.id, "the point is of another deployment");
+  say("prev" in point === point.seq > 0, "the point names the one before it from 1 on, and only then");
   say(pointed.signature.key === home.id && holds(home.key, named(labelled("point", write(point))), pointed.signature), "the signature of the point does not hold");
+  if ("token" in pointed) say(imprint(base(pointed.token)).equals(sha(write(point))), "the time-stamp is not over this point");
   for (const s of pack.streams) say(reads(pack.recipient, s) !== "n", `${s} is never given to ${pack.recipient}`);
+  const absent = Object.keys(READS).filter((s) => reads(pack.recipient, s) === "y" && !pack.streams.includes(s));
+  say(same(absent, pack.absent), "the file does not say which of this recipient's journals it leaves out");
 
-  const events = new Map(), order = [], journals = [], erased = new Set(), forgotten = new Map();
+  // The bytes: each journal under the point, each event in its place.
+  const events = new Map(), journals = [];
   for (let at = 2; at < lines.length - 1;) {
-    const { journal, head, proof } = lines[at];
-    if (!journal || !head || !proof) refuse(`line ${at + 1}: expected the head of a journal`);
-    const ids = [], stream = journal.stream;
+    shaped(lines[at], "pack.journal", `line ${at + 1}`);
+    const { journal: { stream }, head, proof } = lines[at], ids = [];
+    if (head.size > lines.length - 2 - at) refuse(`${stream}: fewer events than the head counts`);
     for (let i = 0; i < head.size; i++) {
-      const line = lines[at + 1 + i], h = line?.event;
-      if (!h) refuse(`${stream}: fewer events than the head counts`);
-      checkHeader(h);
-      const id = eventId(h), where = `${stream} ${i}`;
-      if (h.case !== pack.case || h.branch !== journal.branch || h.stream !== stream) refuse(`${where}: an event of another journal`);
-      say(h.seq === i && (i === 0 || h.prev === ids[i - 1]), `${where}: the chain is broken`);
-      say(KINDS.includes(h.kind), `${where}: no such kind of event`);
-      if ("body" in line !== "salt" in line) refuse(`${where}: content without its salt`);
-      if (line.body !== undefined) {
-        if (KINDS.includes(h.kind) && !fits(line.body, { $ref: `journal.schema.json#/$defs/${h.kind}` }, "journal.schema.json")) refuse(`${where}: not the shape of a ${h.kind}`);
+      const line = lines[at + 1 + i], where = `${stream} ${i}`;
+      shaped(line, "pack.event", where);
+      const h = line.event, id = eventId(h);
+      if (h.case !== pack.case || h.stream !== stream || h.seq !== i) refuse(`${where}: an event of another journal, or out of its place`);
+      say(i === 0 || h.prev === ids[i - 1], `${where}: the chain is broken`);
+      say(h.recorded_at <= point.at, `${where}: is dated after the point it lies under`);
+      if (line.body) {
+        shaped(line.body, h.kind, where);
         say(commitment(base(line.salt), line.body) === h.body, `${where}: the content is not what the header committed to`);
-        if (h.kind === "erase") {
-          for (const x of line.body.events) {
-            say(ids.includes(x) && !NEVER_ERASED.includes(events.get(x)?.h.kind), `${where}: erases what it may not`);
-            erased.add(x);
-          }
-          for (const r of line.body.records) forgotten.set(r, stream);
-        }
       }
       ids.push(id);
       events.set(id, { h, body: line.body, signature: line.signature, where, id });
-      order.push(id);
     }
     const root = rootOf(ids.map((x) => leaf(raw(x))));
     say(named(root) === head.root, `${stream}: the events do not make the root of their journal`);
-    const mine = leaf(headLeaf(base(head.salt), journalId(pack.case, journal.branch, stream), root, head.size));
+    const mine = leaf(headLeaf(base(head.salt), journalId(pack.case, "main", stream), root, head.size));
     say(included(head.place, point.size, mine, proof.map(raw), raw(point.root)), `${stream}: the journal is not under the point`);
     journals.push(stream);
     at += 1 + head.size;
   }
-  say(isDeepStrictEqual(journals, pack.streams), "the journals in the file are not the ones it names");
+  say(same(journals, pack.streams), "the journals in the file are not the ones it names");
 
-  // Keys first: they lie in the open journal. Then the signatures.
-  const keys = new Map(), all = order.map((id) => events.get(id));
-  for (const { h, body, where } of all) {
-    if (["case.create", "key.add", "key.revoke"].includes(h.kind)) say(h.stream === "open", `${where}: ${h.kind} lies in the open stream`);
-    say((h.kind === "case.create") === (h.stream === "open" && h.seq === 0), `${where}: a case is opened by its first open event`);
-    if (h.kind === "key.add" && body) {
-      const { key, id } = keyOf(body.spki);
-      say(!keys.has(id), `${where}: the key is added twice`);
-      keys.set(id, { key, holder: body.holder, at: h.recorded_at });
-    }
-    if (h.kind === "key.revoke" && body) {
-      if (keys.has(body.key)) keys.get(body.key).revoked = body.from;
-      else wrong.push(`${where}: revokes a key that was never added`);
-    }
-  }
-  for (const { h, signature, where, id } of all) {
-    const by = keys.get(h.author);
-    if (!by || signature.key !== h.author) { wrong.push(`${where}: the author's key was never added`); continue; }
-    say(holds(by.key, id, signature), `${where}: the signature does not hold`);
-    say(h.recorded_at >= by.at || (h.stream === "open" && h.seq === 0), `${where}: signed before its key was added`);
-    say(!by.revoked || h.recorded_at < by.revoked, `${where}: signed after its key was revoked`);
-    say(h.kind !== "ai.accept" || by.holder === "person", `${where}: a proposal is accepted by a person`);
-    say(h.kind !== "ai.propose" || by.holder === "orchestrator", `${where}: a proposal is signed by the orchestrator`);
-  }
+  // The case: every event in the one order of their times, each allowed by what came before it.
+  const all = [...events.values()].sort((a, b) => (a.h.recorded_at < b.h.recorded_at ? -1 : a.h.recorded_at > b.h.recorded_at ? 1 : 0));
+  const keys = new Map(), records = new Map(), numbers = new Set(), held = new Map(), lists = new Map(), seen = new Map();
+  const erased = new Set(), forgotten = new Map(), doubtful = [], opening = all[0];
+  const blank = (id, stream) => seen.has(id) && !seen.get(id).body && seen.get(id).h.stream === stream;
+  const stub = (rid, type, stream) => { const r = { type, stream, given: false }; records.set(rid, r); return r; };
+  const stands = (r, prior, stream) => prior !== undefined && (prior === r.event || (!r.event && blank(prior, stream)));
+  let clock = "";
 
-  // Records: each version over the one that stands, in one stream, under one number.
-  const records = new Map(), numbers = new Set(), holdsNow = new Set(), exports = [], late = [];
-  const blank = (id, stream) => events.has(id) && !events.get(id).body && events.get(id).h.stream === stream;
-  for (const { h, body, where, id } of all) {
-    if (!body) { say(erased.has(id) && !NEVER_ERASED.includes(h.kind), `${where}: the content is missing, and no erase says so`); continue; }
-    const type = { "record.put": body.type, "ai.accept": body.type, "custody.receive": "carrier", "custody.event": "custody" }[h.kind];
-    let r = records.get(body.record);
-    if (type) {
-      if (!r) {
-        say(!body.prior || blank(body.prior, h.stream), `${where}: a first version replaces nothing`);
-        records.set(body.record, (r = { type, stream: h.stream, first: h.recorded_at }));
-      } else {
-        say(h.kind !== "custody.event", `${where}: what happened is not rewritten`);
-        say(body.prior && (body.prior === r.event || (!r.event && blank(body.prior, h.stream))), `${where}: the version it replaces is not the one that stands`);
-        say(r.type === type && r.stream === h.stream, `${where}: a record keeps its type and its stream`);
-        const watched = { excerpt: ["text"], act: ["at"], use: ["polarity", "disposition"] }[type] ?? [];
-        if (!body.reason) {
-          say(!r.content || watched.every((f) => r.content[f] === body.content[f]), `${where}: this change needs a reason`);
-          late.push([where, h.stream, r.first, h.recorded_at]);
+  for (const one of all) {
+    const { h, body, where, id, signature } = one, stream = h.stream, kind = h.kind, first = one === opening;
+    say(h.recorded_at > clock, `${where}: recorded_at does not grow`);
+    clock = h.recorded_at;
+    say((kind === "case.create") === (stream === "open" && h.seq === 0) && (!first || kind === "case.create"), `${where}: a case is opened by its first open event, and only by it`);
+    say(!["case.create", "key.add", "key.revoke"].includes(kind) || stream === "open", `${where}: ${kind} does not lie in ${stream}`);
+    say(["import", "check.run", "export"].includes(kind) === (stream === "log"), `${where}: ${kind} does not lie in ${stream}`);
+    const ids = lists.get(stream) ?? lists.set(stream, []).get(stream);
+    say(h.seq === ids.length, `${where}: out of its place in the order of times`);
+    if (!body) say(!NEVER_ERASED.includes(kind), `${where}: a ${kind} is never erased`);
+
+    const declares = kind === "key.add" && !keys.size && h.author === opening.h.author; // the one key that vouches for itself
+    if (!first && !declares) {
+      const by = keys.get(h.author);
+      if (!by) wrong.push(`${where}: the author's key was never added`);
+      else {
+        say(signature.key === h.author && holds(by.key, id, signature), `${where}: the signature does not hold`);
+        say(SIGNS[by.holder](kind), `${where}: a ${kind} is not signed by a key of ${by.holder}`);
+        say(!by.revoked || h.recorded_at <= by.revoked, `${where}: signed after its key was revoked`);
+      }
+    }
+    if (kind === "key.add" && body) {
+      const { key, id: name } = keyOf(body.spki);
+      say(!keys.has(name), `${where}: the key is there already`);
+      if (!keys.size) say(name === h.author && name === opening.h.author && body.holder === "person", `${where}: the first key declared is the one that opened the case, and a person holds it`);
+      if (!keys.has(name)) keys.set(name, { key, holder: body.holder });
+      if (declares) for (const x of [opening, one]) say(x.signature.key === name && holds(key, x.id, x.signature), `${x.where}: the signature does not hold`);
+    }
+    if (kind === "key.revoke" && body) {
+      const key = keys.get(body.key);
+      say(key && !key.revoked, `${where}: revokes a key that was never added, or is revoked already`);
+      say(body.from <= h.recorded_at, `${where}: revokes from a time that has not come`);
+      if (key) key.revoked = h.recorded_at;
+      for (const x of seen.values()) if (x.h.author === body.key && x.h.recorded_at >= body.from) doubtful.push(x.where);
+    }
+
+    if (body) {
+      const type = { "record.put": body.type, "ai.accept": body.type, "custody.receive": "carrier", "custody.event": "custody" }[kind];
+      let r = records.get(body.record);
+      if (kind === "ai.accept") {
+        const offer = seen.get(body.proposal);
+        say(offer?.h.kind === "ai.propose" && offer.h.stream === stream, `${where}: no such proposal in this stream before it`);
+        if (offer?.body) {
+          say(offer.body.record === body.record && offer.body.type === body.type, `${where}: another record than the proposal's`);
+          say(same(offer.body.content, body.content) !== body.changed, `${where}: changed does not say whether the person changed the proposal`);
         }
       }
-      Object.assign(r, { event: id, content: body.content });
-    }
-    if (h.kind === "ai.accept") {
-      const offer = events.get(body.proposal);
-      say(offer?.h.kind === "ai.propose" && offer.h.stream === h.stream && offer.h.seq < h.seq, `${where}: no such proposal before it`);
-      if (offer?.body) {
-        say(offer.body.record === body.record && offer.body.type === body.type, `${where}: another record than the proposal's`);
-        say(!isDeepStrictEqual(offer.body.content, body.content) === body.changed, `${where}: changed is not true to the proposal`);
+      if (type) {
+        if (!r) {
+          say(body.prior === undefined || blank(body.prior, stream), `${where}: a first version replaces nothing`);
+          r = stub(body.record, type, stream);
+        } else {
+          say(kind !== "custody.event", `${where}: what happened is not rewritten`);
+          say(stands(r, body.prior, stream), `${where}: the version it replaces is not the one that stands`);
+          say(r.type === type && r.stream === stream, `${where}: a record keeps its type and its stream`);
+          const changes = (f) => (f in r.content) !== (f in body.content) || (f in r.content && !same(r.content[f], body.content[f]));
+          const watched = { excerpt: ["text"], act: ["at"], use: ["polarity", "disposition"] }[type] ?? [];
+          if (!("reason" in body)) {
+            say(!r.given, `${where}: replaces a version already given out, and needs a reason`);
+            say(!r.content || !watched.some(changes), `${where}: this change needs a reason`);
+          }
+        }
+        Object.assign(r, { event: id, content: body.content, given: false });
+      }
+      if (kind === "record.retract") {
+        if (!r && blank(body.prior, stream)) r = stub(body.record, "record", stream);
+        say(r && r.stream === stream && stands(r, body.prior, stream), `${where}: the version it withdraws is not the one that stands`);
+        if (r) Object.assign(r, { event: id, content: undefined, given: false });
+      }
+      if (kind === "number.assign") {
+        if (!r && ids.some((x) => blank(x, stream))) r = stub(body.record, Object.keys(LETTER).find((t) => LETTER[t].test(body.number)), stream);
+        if (!r || r.stream !== stream) wrong.push(`${where}: no such record in this stream before it`);
+        else {
+          say(!r.number && !numbers.has(body.number), `${where}: ${body.number} is taken, or the record has its number`);
+          say(r.type === "record" || (LETTER[r.type]?.test(body.number) ?? false), `${where}: ${body.number} is not a number for ${r.type}`);
+          r.number = body.number;
+          numbers.add(body.number);
+        }
+      }
+      if (kind === "hold.set") held.set(id, stream);
+      if (kind === "hold.release") say(held.get(body.hold) === stream && held.delete(body.hold), `${where}: no such hold in force in this stream`);
+      if (kind === "erase") {
+        say(held.size === 0, `${where}: the case is under a hold`);
+        for (const x of body.events) {
+          say(ids.includes(x) && !NEVER_ERASED.includes(seen.get(x).h.kind), `${where}: erases what it may not`);
+          erased.add(x);
+        }
+        for (const rid of body.records) {
+          const left = records.get(rid);
+          say(left ? left.stream === stream && (!left.event || body.events.includes(left.event)) : body.events.some((x) => blank(x, stream)),
+            `${where}: says nothing is left of a record of which something is, or which never was`);
+          forgotten.set(rid, stream);
+        }
+      }
+      if (kind === "export") {
+        for (const s of body.streams) {
+          say(reads(body.recipient, s) === "y" || (reads(body.recipient, s) === "d" && Object.hasOwn(body.opened ?? {}, s)), `${where}: gives ${s} to ${body.recipient} without a decision`);
+          for (const x of records.values()) if (x.stream === s) x.given = true;
+        }
+        say(!body.check || seen.get(body.check)?.body?.passed === true, `${where}: names a check that did not pass`);
+      }
+      if (kind === "check.run") {
+        for (const [s, over] of Object.entries(body.over)) {
+          if (!journals.includes(s)) continue;
+          const then = (lists.get(s) ?? []).map((x) => leaf(raw(x)));
+          say(over.size <= then.length && named(rootOf(then.slice(0, over.size))) === over.root, `${where}: ran over a ${s} journal that is not this one`);
+        }
+      }
+      if (kind === "declassify") {
+        const shown = body.event, by = keys.get(shown.author), shownId = eventId(shown);
+        if (shown.kind === "declassify") refuse(`${where}: opens an event that opens another`);
+        shaped(body.body, shown.kind, where);
+        say(shown.case === h.case && shown.recorded_at < h.recorded_at, `${where}: opens an event of another case, or of a later time`);
+        say(commitment(base(body.salt), body.body) === shown.body, `${where}: the content shown is not what the event committed to`);
+        say(by && body.signature.key === shown.author && holds(by.key, shownId, body.signature), `${where}: the event shown is not signed by a key of this case`);
+        say(!nested(stream, shown.stream), `${where}: opens nothing: its readers read that stream already`);
+        say(!journals.includes(shown.stream) || seen.has(shownId), `${where}: the event shown is not in its journal`);
       }
     }
-    if (h.kind === "record.retract") {
-      if (!r && blank(body.prior, h.stream)) forgotten.set(body.record, h.stream);
-      else if (!r || r.stream !== h.stream || !(r.event === body.prior || (!r.event && blank(body.prior, h.stream)))) wrong.push(`${where}: withdraws a version that does not stand`);
-      else Object.assign(r, { event: id, content: undefined });
-    }
-    if (h.kind === "number.assign") {
-      if (!r && all.some((x) => x.h.stream === h.stream && x.h.seq < h.seq && !x.body)) {
-        const guess = Object.keys(LETTER).find((t) => LETTER[t].test(body.number) && t !== "finding") ?? "finding";
-        records.set(body.record, (r = { type: guess, stream: h.stream, first: h.recorded_at }));
-      }
-      if (!r || r.stream !== h.stream) { wrong.push(`${where}: no such record in this stream before it`); continue; }
-      say(!r.number && !numbers.has(body.number) && (LETTER[r.type]?.test(body.number) ?? false), `${where}: ${body.number} is taken or is not for a ${r.type}`);
-      r.number = body.number;
-      numbers.add(body.number);
-    }
-    if (h.kind === "hold.set") holdsNow.add(id);
-    if (h.kind === "hold.release") say(holdsNow.delete(body.hold), `${where}: no such hold in force`);
-    if (h.kind === "erase") say(holdsNow.size === 0, `${where}: the case is under a hold`);
-    if (h.kind === "export") {
-      exports.push([h.recorded_at, body.streams]);
-      for (const s of body.streams) say(reads(body.recipient, s) === "y" || (reads(body.recipient, s) === "d" && body.opened?.[s]), `${where}: gives ${s} to ${body.recipient} without a decision`);
-    }
-    if (h.kind === "declassify") {
-      checkHeader(body.event);
-      say(body.event.case === h.case && commitment(base(body.salt), body.body) === body.event.body, `${where}: the content shown is not what the event committed to`);
-      say(!nested(h.stream, body.event.stream), `${where}: opens nothing`);
-    }
-    if (h.kind === "check.run") {
-      for (const [s, over] of Object.entries(body.over)) {
-        if (!journals.includes(s)) continue;
-        const ids = all.filter((x) => x.h.stream === s).map((x) => leaf(raw(x.id)));
-        say(over.size <= ids.length && named(rootOf(ids.slice(0, over.size))) === over.root, `${where}: ran over a ${s} journal that is not this one`);
-      }
-    }
+    ids.push(id);
+    seen.set(id, one);
   }
-  for (const [where, stream, first, then] of late) {
-    say(!exports.some(([when, given]) => first <= when && when < then && given.includes(stream)), `${where}: replaces a version already given out, and needs a reason`);
-  }
+  say(keys.size > 0, "the key that opened the case was never declared");
+  for (const { body, id, where } of all) say(!body === erased.has(id), `${where}: ${body ? "was erased, and its content is here" : "the content is missing, and no erase says so"}`);
+  say(opening.body && same(opening.body.home, { id: pack.deployment.id, key: home.id }), "the case has another home than the deployment that made this file");
 
-  // References: to a record that is here and open to every reader of this one, or said to be closed.
-  for (const { h, body, where } of all) {
-    for (const ref of refs(body ?? {})) {
-      const target = records.get(ref.ref) ?? (forgotten.has(ref.ref) ? { stream: forgotten.get(ref.ref) } : undefined);
+  // References: to a record that is here and open to every reader of this one, or said to be closed. Reasons
+  // said to lie elsewhere. What the file says it withholds.
+  const closed = new Map(), here = new Set(all.filter((x) => x.body && "record" in x.body).map((x) => x.body.record));
+  for (const { h, body, where, id } of all) {
+    if (!body) continue;
+    const opened = h.kind === "declassify";
+    for (const ref of refs(opened ? body.body : body)) {
+      const under = ref.stream ?? (opened ? body.event.stream : undefined);
+      if (under && !journals.includes(under) && !here.has(ref.ref)) closed.set(`${ref.ref} ${under}`, { record: ref.ref, stream: under });
+      if (opened) continue;
+      const target = records.get(ref.ref)?.stream ?? forgotten.get(ref.ref);
       if (!target) say(ref.stream && !journals.includes(ref.stream), `${where}: names the record ${ref.ref}, which is not there`);
-      else if (!ref.stream) say(nested(h.stream, target.stream), `${where}: names a record of ${target.stream}, closed to a reader of ${h.stream}, and does not say so`);
-      else say(ref.stream === target.stream, `${where}: says the record lies in ${ref.stream}, and it lies in ${target.stream}`);
+      else if (!ref.stream) say(nested(h.stream, target), `${where}: names a record of ${target}, closed to a reader of ${h.stream}, and does not say so`);
+      else say(ref.stream === target, `${where}: says the record lies in ${ref.stream}, and it lies in ${target}`);
+    }
+    const aside = isObject(body.reason) ? body.reason.stream : undefined;
+    if (aside && journals.includes(aside)) {
+      say(all.some((x) => x.h.kind === "reason" && x.h.stream === aside && (!x.body || x.body.of === id)), `${where}: says its reason lies in ${aside}, and it does not`);
     }
   }
-  return { pack, point, token: "token" in pointed, events: all.length, journals, wrong, key: home.id };
+  say(same([...closed.keys()].sort().map((k) => closed.get(k)), pack.withheld), "the list of what is withheld is not true to the events");
+  return { pack, point, token: "token" in pointed, events: all.length, journals, wrong, doubtful, key: home.id };
 }
 
 // The vectors.
 
 export function verifyVectors(v) {
-  const wrong = [], same = (what, a, b) => { if (a !== b) wrong.push(`${what}: ${a} is not ${b}`); };
-  for (const c of v.canonical) same(`canonical: ${c.what}`, Buffer.from(write(JSON.parse(c.json))).toString("hex"), c.hex);
+  const wrong = [], alike = (what, a, b) => { if (a !== b) wrong.push(`${what}: ${a} is not ${b}`); };
+  for (const c of v.canonical) alike(`canonical: ${c.what}`, Buffer.from(write(JSON.parse(c.json))).toString("hex"), c.hex);
   for (const c of v.refused) {
     let taken = true;
     try { read(Buffer.from(c.hex, "hex")); } catch (error) { if (!(error instanceof Refused)) throw error; taken = false; }
     if (taken) wrong.push(`refused: ${c.what} was taken`);
   }
   for (const c of v.events) {
-    same(`event ${c.what}: commitment`, commitment(base(c.salt), c.body), c.header.body);
-    same(`event ${c.what}: bytes`, Buffer.from(write(c.header)).toString("hex"), c.hex);
-    same(`event ${c.what}: id`, eventId(c.header), c.id);
+    alike(`event ${c.what}: commitment`, commitment(base(c.salt), c.body), c.header.body);
+    alike(`event ${c.what}: bytes`, Buffer.from(write(c.header)).toString("hex"), c.hex);
+    alike(`event ${c.what}: id`, eventId(c.header), c.id);
     const { key, id } = keyOf(c.spki);
-    same(`event ${c.what}: author`, id, c.header.author);
+    alike(`event ${c.what}: author`, id, c.header.author);
     if (!holds(key, c.id, c.signature)) wrong.push(`event ${c.what}: the signature does not hold`);
     if (holds(key, named(sha("another")), c.signature)) wrong.push(`event ${c.what}: the signature holds over anything`);
   }
   for (const t of v.trees) {
     const leaves = Array.from({ length: t.size }, (_, i) => leaf(Buffer.from(`leaf ${i}`)));
-    same(`tree of ${t.size}`, named(rootOf(leaves)), t.root);
+    alike(`tree of ${t.size}`, named(rootOf(leaves)), t.root);
     for (const p of t.inclusion) if (!included(p.index, t.size, leaves[p.index], p.proof.map(raw), raw(t.root))) wrong.push(`tree of ${t.size}: leaf ${p.index}`);
   }
-  for (const c of v.heads) same(`head ${c.what}`, named(headLeaf(base(c.salt), journalId(c.journal.case, c.journal.branch, c.journal.stream), raw(c.root), c.size)), c.leaf);
-  for (const c of v.points) same(`point ${c.point.seq}`, named(labelled("point", write(c.point))), c.id);
+  for (const c of v.heads) alike(`head ${c.what}`, named(headLeaf(base(c.salt), journalId(c.journal.case, c.journal.branch, c.journal.stream), raw(c.root), c.size)), c.leaf);
+  for (const c of v.points) alike(`point ${c.point.seq}`, named(labelled("point", write(c.point))), c.id);
   for (const [stream, cells] of Object.entries(v.audience)) {
-    READERS.forEach((who, i) => same(`${stream} to ${who}`, { y: "yes", n: "no", d: "decision" }[reads(who, stream)], cells[i]));
+    READERS.forEach((who, i) => alike(`${stream} to ${who}`, { y: "yes", n: "no", d: "decision" }[reads(who, stream)], cells[i]));
   }
-  same("streams", Object.keys(READS).sort().join(), Object.keys(v.audience).sort().join());
+  for (const c of v.files) {
+    let why = "nothing";
+    try { why = verifyFile(Buffer.from(c.lines.map((line) => `${line}\n`).join(""))).wrong[0] ?? why; } catch (error) {
+      if (!(error instanceof Refused)) throw error;
+      why = error.message;
+    }
+    if (c.sound !== (why === "nothing")) wrong.push(`file, ${c.what}: wrong in it is ${why}`);
+  }
+  alike("streams", Object.keys(READS).sort().join(), Object.keys(v.audience).sort().join());
   return wrong;
 }
+
+// Words from a file, on one line and with nothing in them that moves the cursor or turns the writing.
+const printable = (s) => s.replace(/[^\P{C}]|[\u2028\u2029]/gu, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [first, second] = process.argv.slice(2);
@@ -402,13 +481,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     } else {
       const r = verifyFile(readFileSync(first));
       console.log(`${first}: ${r.events} events in ${r.journals.length} journals for ${r.pack.recipient}, ${r.wrong.length} wrong`);
-      r.wrong.forEach((line) => console.log(`  WRONG  ${line}`));
-      console.log(`  NOTE   ${r.token ? "the point carries a time-stamp, not verified by this reader" : "the point carries no time-stamp: nothing here proves when it was made"}`);
+      r.wrong.forEach((line) => console.log(`  WRONG  ${printable(line)}`));
+      console.log(`  NOTE   made at point ${r.point.seq}, ${r.point.at}; whether there is a later one, only the sender can say`);
+      console.log(`  NOTE   ${r.token ? "a time-stamp is over this point; this reader does not check who gave it" : "the point carries no time-stamp: nothing here proves when it was made"}`);
+      if (r.pack.absent.length) console.log(`  NOTE   the sender says there is nothing for you in: ${r.pack.absent.join(", ")}`);
+      if (r.pack.withheld.length) console.log(`  NOTE   ${r.pack.withheld.length} records named here are withheld`);
+      if (r.doubtful.length) console.log(`  NOTE   signed with a key after it was lost, before that was known: ${r.doubtful.join(", ")}`);
       console.log(`  NOTE   compare with what the sender told you another way: deployment key ${r.key}`);
       process.exitCode = r.wrong.length ? 1 : 0;
     }
   } catch (error) {
-    console.log(`refused: ${error instanceof Refused ? error.message : `the file is malformed (${error.message})`}`);
+    console.log(`refused: ${printable(error instanceof Refused ? error.message : `the file is malformed (${error.message})`)}`);
     process.exitCode = 1;
   }
 }

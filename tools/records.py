@@ -6,10 +6,13 @@ its own. A number with a fraction is {"decimal": text}, because the journal keep
 objects, so a quotation that happens to look like one is never taken for it.
 """
 
+import re
 import secrets
 import shutil
 import tempfile
-from pathlib import Path
+import unicodedata
+from collections import Counter
+from pathlib import Path, PurePosixPath
 
 import yaml
 
@@ -55,12 +58,17 @@ def _swap(value, path, change):
     return value
 
 
-def _plain(value):
-    """YAML values as the journal holds them: no nulls, decimals as text."""
+def _plain(value, changed=None):
+    """YAML values as the journal holds them: no nulls, decimals as text, strings in NFC. What NFC changed
+    goes into `changed`, so that it can be said."""
     if isinstance(value, dict):
-        return {k: _plain(v) for k, v in value.items() if v is not None}
+        return {_plain(k, changed): _plain(v, changed) for k, v in value.items() if v is not None}
     if isinstance(value, list):
-        return [_plain(v) for v in value]
+        return [_plain(v, changed) for v in value]
+    if isinstance(value, str) and not unicodedata.is_normalized("NFC", value):
+        if changed is not None:
+            changed.append(value)
+        return unicodedata.normalize("NFC", value)
     if isinstance(value, float):
         text = format(value, ".15g")
         return {"decimal": text if "." in text else text + ".0"}
@@ -79,7 +87,7 @@ def _back(value, numbers):
     return value
 
 
-def read(store, folder):
+def read(store, folder, changed=None):
     """The records of a case kept in YAML, into a new case of the store, as one command.
 
     The streams follow the access of the carriers: a carrier and its excerpts go where its access puts them,
@@ -107,9 +115,11 @@ def read(store, folder):
             streams[r["id"]] = streams[r["carrier"]]
 
     def body(kind, record, stream, extra=None):
-        content = _plain({k: v for k, v in record.items() if k != "id"})
+        content = _plain({k: v for k, v in record.items() if k != "id"}, changed)
 
         def name(value):
+            if value not in ids:
+                raise e.FormatError(f"{record.get('id', kind)} names {value}, which is not in the case")
             target = streams[value]
             sealed = {} if e.open_to_readers_of(stream, target) else {"stream": target}
             return {"ref": ids[value], **sealed}
@@ -123,13 +133,13 @@ def read(store, folder):
             methods.setdefault(cid, set()).add(source["method"])
 
     with store.command():
-        opening = {k: case[k] for k in ("target", "zone", "live_snapshot_max_age_days") if k in case}
+        opening = {k: _plain(case[k], changed) for k in ("target", "zone", "live_snapshot_max_age_days") if k in case}
         examiner = next(a for a in evidence["actors"] if a["id"] == case["examiner"])
-        cid, person = store.open_case(case["title"], body("actor", examiner, "open"), profile=case["profile"],
+        cid, person = store.open_case(_plain(case["title"], changed), body("actor", examiner, "open"), profile=case["profile"],
                                       sample=case["sample"], public=case["public"], stream=home, name=case["id"], **opening)
         ids[case["examiner"]] = person
         store.number(cid, person, case["examiner"])
-        store.append(cid, home, "import", {"rule": RULE, "from": {
+        store.append(cid, "log", "import", {"rule": RULE, "from": {
             p.name: ev.sha256_file(p) for p in sorted(folder.glob("*.yaml"))}})
         for kind, records in found.items():
             for r in records:
@@ -161,9 +171,9 @@ def read(store, folder):
                 store.put(cid, "input", body("input", {"name": name, "data": data[name]}, home, shape))
         words = {k: evidence[k] for k in ("vague", "references") if k in evidence}
         if words:
-            store.put(cid, "input", {"name": "printed_terms", "data": words})
+            store.put(cid, "input", {"name": "printed_terms", "data": _plain(words, changed)})
         if "report" in case or "concluded_at" in case:
-            store.put(cid, "report", {k: case[k] for k in ("report", "concluded_at") if k in case})
+            store.put(cid, "report", {k: _plain(case[k], changed) for k in ("report", "concluded_at") if k in case})
     return cid
 
 
@@ -190,10 +200,18 @@ def _seen(carrier, how, ids, streams, stream):
     return seen
 
 
+class _Numbers(dict):
+    """The printed number of each record; of one that was erased unnumbered or is withheld, the start of its id."""
+
+    def __missing__(self, rid):
+        return f"?{rid[:8]}"
+
+
 def project(state):
-    """The records of a case as the files of the evidence model, under the numbers people print."""
+    """The records of a case as the files of the evidence model, under the numbers people print. A record the
+    reader was not given, or that was erased, is named all the same, and the set then says what is missing."""
     live = {rid: r for rid, r in state.records.items() if not r["gone"]}
-    numbers = {rid: r["number"] for rid, r in state.records.items() if r["number"]}
+    numbers = _Numbers({rid: r["number"] for rid, r in state.records.items() if r["number"]})
     unnamed = [r["type"] for r in live.values() if not r["number"] and r["type"] not in ("input", "report")]
     if unnamed:
         raise e.FormatError(f"{len(unnamed)} records have no number yet: {', '.join(sorted(set(unnamed)))}")
@@ -211,10 +229,13 @@ def project(state):
         if record["type"] == "report":
             case.update(content)
         elif record["type"] == "input":
-            if content["name"] == "printed_terms":
+            name = content.get("name")
+            if name == "printed_terms" and isinstance(content.get("data"), dict) and set(content["data"]) <= {"vague", "references"}:
                 evidence.update(content["data"])
+            elif name in INPUTS:  # the name becomes the name of a file
+                files[name] = content.get("data")
             else:
-                files[content["name"]] = content["data"]
+                raise e.FormatError(f"an input of an unknown name: {name!r}")
         else:
             if "file" in record["body"]:
                 content["sha256"] = record["body"]["file"]["sha256"]
@@ -222,35 +243,47 @@ def project(state):
                 content["seen"] = _back(record["body"]["seen"], numbers)
             if "method_item" in record["body"]:
                 content["method_item"] = record["body"]["method_item"]
-            place[record["type"]].append({"id": record["number"], **content})
+            if record["type"] == "custody" and state.records.get(record["content"]["carrier"]["ref"], {"gone": True})["gone"]:
+                continue  # what happened to a carrier that is gone or withheld has nothing to stand on
+            place[record["type"]].append({**content, "id": record["number"]})
     if not evidence["events"]:
         del evidence["events"]
     return {"case": case, "evidence": evidence, **{k: v for k, v in files.items() if v}}
 
 
 def write(state, folder, store=None):
-    """Project the records into a folder, with the files of the carriers when the store is at hand."""
-    folder.mkdir(parents=True, exist_ok=True)
-    for name, records in project(state).items():
-        (folder / f"{name}.yaml").write_text(yaml.safe_dump(records, allow_unicode=True, sort_keys=False, width=110),
-                                             encoding="utf-8")
+    """Project the records into an empty folder, with the files of the carriers when the store is at hand.
+    Everything is looked at before anything is written: a file from elsewhere names what we write."""
+    files = project(state)
+    copies = []
     for record in state.records.values():
         if store and not record["gone"] and "file" in record["body"] and "path" in record["content"]:
-            place, target = record["body"]["file"]["object"], (folder / "data" / record["content"]["path"]).resolve()
-            if not target.is_relative_to((folder / "data").resolve()):
-                raise e.FormatError(f"a carrier's path leaves the case: {record['content']['path']}")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(store.folder / "objects" / place[:2] / place, target)
+            path = PurePosixPath(record["content"]["path"])
+            if path.is_absolute() or ".." in path.parts or not path.parts:
+                raise e.FormatError(f"a carrier's path leaves the case: {path}")
+            copies.append((record["body"]["file"]["object"], folder / "data" / path))
+    if folder.exists() and any(folder.iterdir()):
+        raise e.FormatError(f"{folder} is not empty")
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, records in files.items():
+        (folder / f"{name}.yaml").write_text(yaml.safe_dump(records, allow_unicode=True, sort_keys=False, width=110),
+                                             encoding="utf-8")
+    for place, target in copies:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(store.folder / "objects" / place[:2] / place, target)
 
 
 def check(store, case):
-    """Project the case, run the set its profile names, and record the run over the journals as they stood."""
+    """Project the case, run the set its profile names, and record the run over the journals as they stood:
+    how many times each rule failed, and not the words, which quote what they are about. Returns the words."""
     state = store.state(case)
+    if state.case["profile"] != "deal":
+        raise e.FormatError("the dispute set reads its manifest and its token from the folder of the case: run tools/check.py there")
     over = {s: {"size": len(ids), "root": e.name(e.root([e.leaf(e.raw(i)) for i in ids]))} for s, ids in state.heads.items()}
     with tempfile.TemporaryDirectory() as folder:
         write(state, Path(folder) / "case", store)
         errors, _, hard, report, notes = case_check.evaluate(Path(folder) / "case")
-    errors = errors + hard + [f"differs: {line}" for line in report.failed]
-    store.append(case, state.case["stream"], "check.run", {"set": state.case["profile"], "over": over,
-                 "passed": not errors, "errors": errors, "notes": len(notes)})
-    return not errors, errors, notes
+    failed = Counter(["schema"] * len(errors) + [re.match(r"[A-Z]\d*", line)[0] for line in hard] + ["rebuilt"] * len(report.failed))
+    store.append(case, "log", "check.run", {"set": state.case["profile"], "over": over, "passed": not failed,
+                                            "failed": dict(failed), "notes": len(notes)})
+    return not failed, errors + hard + [f"differs: {line}" for line in report.failed], notes

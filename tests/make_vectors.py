@@ -5,6 +5,7 @@
 
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -12,6 +13,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import event as e  # noqa: E402
+from forge import ME, Forge, rid  # noqa: E402
+from test_check import tsa  # noqa: E402
 
 KEY = ec.derive_private_key(int.from_bytes(b"tabla test vectors: not a secret", "big") % e.P256_ORDER, ec.SECP256R1())
 CASE = "9f2c" * 8
@@ -38,6 +41,7 @@ def refused():
         "keys in the order of code points": '{"\ufefb":1,"\U0001f600":2}'.encode(), "a space": b'{"a": 1}', "a line end": b"{}\n",
         "text in NFD": '"e\u0301"'.encode(), "U+FB33, which has no NFC form of its own": '"\ufb33"'.encode(), "a key in NFD": '{"e\u0301":1}'.encode(), "half of a surrogate pair": b'"\\ud800"',
         "an escape where none is due": b'"\\u0061"', "an escaped slash": b'"\\/"', "bytes that are not UTF-8": b'"\xff"',
+        "a character Unicode 15.1 does not assign": '"\U000105d2\u0307"'.encode(), "a code point no version assigns": '"\ufffe"'.encode(),
         "a byte order mark": b"\xef\xbb\xbf{}", "not a number": b"NaN", "nothing": b"", "two values": b"{}{}",
         "too deep": b"[" * 66 + b"]" * 66}.items():
         yield {"what": what, "hex": data.hex()}
@@ -51,6 +55,81 @@ def event(what, salt, body, **more):
     digest = e.event_id(header)
     return {"what": what, "spki": e.b64(e.spki(KEY.public_key())), "salt": e.b64(salt), "body": body, "header": header,
             "hex": e.canonical(header).hex(), "id": digest, "signature": e.sign(KEY, digest)}
+
+
+def files():
+    """Whole exports, sound and not: one line of each is where two readers once disagreed, or could."""
+    def stamped(lines):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "point"
+            path.write_bytes(e.canonical(lines[1]["point"]))
+            lines[1]["token"] = e.b64(tsa(Path(folder), path).read_bytes())
+
+    def small(f):
+        f.put(1, "act", {"kind": "said", "at": {"on": "2026-12-19"}})
+
+    def same_act(f, **more):
+        first = f.put(1, "act", {"kind": "said", "at": {"on": "2026-12-19"}})
+        f.put(1, "act", {"kind": "said", "at": {"on": "2026-12-19"}, "note": "more"}, prior=first)
+
+    def proposal(f, content, changed):
+        models = e.new_key()
+        f.add("open", "key.add", Forge.key_body(models, "orchestrator"))
+        f.put(9, "actor", {"name": "A model"})
+        offer = {"record": rid(1), "type": "input"}
+        digest = f.add("conf", "ai.propose", {**offer, "content": {"data": 1}, "model": {"ref": rid(9)}, "prompt": "sha256:" + "1" * 64,
+                                              "input": "sha256:" + "2" * 64}, key=models)
+        f.add("conf", "ai.accept", {**offer, "content": content, "proposal": digest, "changed": changed})
+
+    def opened(f):
+        f.put(1, "actor", {"name": "A witness", "met": {"ref": ME}, "file": {"ref": rid(2), "stream": "lpp-lit"}}, stream="pd")
+        f.show("conf", f.streams["pd"][0])
+
+    def opened_with(**more):
+        def make(f):
+            f.put(1, "actor", {"name": "A witness"}, stream="pd")
+            line = f.streams["pd"][0]
+            f.show("conf", line, event={**line["event"], **more})
+        return make
+
+    def headed(**more):
+        return lambda f: f.add("conf", "record.put", {"record": rid(1), "type": "claim", "content": {}}, **more)
+
+    def line(n, **more):
+        return lambda lines: lines[n].update(more)
+
+    def head(**more):
+        return lambda lines: next(x for x in lines if "head" in x)["head"].update(more)
+
+    for what, sound, make, change in (
+            ("a small one", True, small, None), ("under a time-stamp", True, small, stamped),
+            ("a date that is an object, and has not changed", True, same_act, None),
+            ("a proposal of 1 accepted as 1", True, lambda f: proposal(f, {"data": 1}, False), None),
+            ("a proposal of 1 accepted as true, and said to be changed", True, lambda f: proposal(f, {"data": True}, True), None),
+            ("a proposal of 1 accepted as true, and said to be unchanged", False, lambda f: proposal(f, {"data": True}, False), None),
+            ("an event opened to others, which names a closed record", True, opened, None),
+            ("an opened event whose stream is a list", False, opened_with(stream=["pd"]), None),
+            ("a line end after a digest", False, headed(core="sha256:" + "0" * 64 + "\n"), None),
+            ("a line end after an id", False, lambda f: f.put(1, "act", {"by": {"ref": ME + "\n"}}), None),
+            ("a line end after a decimal", False, lambda f: f.put(1, "input", {"data": {"decimal": "1.5\n"}}), None),
+            ("a line end after a time", False, headed(recorded_at="2026-12-19T10:30:00.000Z\n"), None),
+            ("a line end in a body, where the schema has a pattern", False, lambda f: f.add("conf", "record.retract", {
+                "record": rid(1) + "\n", "prior": f.put(1, "claim", {}), "reason": "wrong"}), None),
+            ("a year in Arabic digits", False, headed(recorded_at="\u0662\u0660\u0662\u0666-12-19T10:30:00.000Z"), None),
+            ("a decimal in Arabic digits", False, lambda f: f.put(1, "input", {"data": {"decimal": "\u0661.\u0665"}}), None),
+            ("merged, in an event that merges nothing", False, headed(merged={}), None), ("another branch", False, headed(branch="4" * 32), None),
+            ("a schema of another version", False, headed(schema=999), None), ("seq is true", False, small, lambda x: x[4]["event"].update(seq=True)),
+            ("a kind from a later stage", False, lambda f: f.add("conf", "merge", {}), None),
+            ("the place under the point is true", False, small, head(place=True)), ("the size of a journal is text", False, small, head(size="3")),
+            ("another field in the head of a journal", False, small, head(note="x")), ("another field in an event's line", False, small, line(-1, note="x")),
+            ("another field in the point's line", False, small, line(1, note="x")), ("withheld is a number", False, small, line(0, withheld=0)),
+            ("rubbish for a time-stamp", False, small, line(1, token="AAAA")), ("a salt without its content", False, small, lambda x: x[-1].pop("body")),
+            ("a point that names one before it, and is the first", False, small, lambda x: x[1]["point"].update(prev="sha256:" + "0" * 64))):
+        f = Forge()
+        make(f)
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(f.write(Path(folder) / "pack", change=change)).read_bytes()
+        yield {"what": what, "sound": sound, "lines": data.decode().split("\n")[:-1]}
 
 
 def main():
@@ -80,7 +159,7 @@ def main():
         "events": [first, event("with a reference, a decimal and a predecessor", bytes(range(32)), {
             "record": "0" * 31 + "1", "type": "finding", "content": {"title": "Ключи в коде", "by": {"ref": "0" * 31 + "2"},
             "source": {"ref": "0" * 31 + "3", "stream": "pd"}, "cost": {"decimal": "0.50"}}}, seq=1, kind="record.put", stream="conf", prev=first["id"])],
-        "trees": trees, "heads": heads, "points": points, "audience": {s: list(c) for s, c in e.AUDIENCE.items()}}
+        "trees": trees, "heads": heads, "points": points, "files": list(files()), "audience": {s: list(c) for s, c in e.AUDIENCE.items()}}
     path = ROOT / "vectors" / "format-1.json"
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(vectors, ensure_ascii=True, indent=1) + "\n", encoding="utf-8")

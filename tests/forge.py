@@ -25,7 +25,8 @@ class Forge:
     def __init__(self, sample=True):
         self.key, self.seal, self.clock, self.streams, self.ids = e.new_key(), e.new_key(), 0, {}, {}
         self.add("open", "case.create", {"title": "Forged", "profile": "deal", "sample": sample, "public": False,
-                                         "examiner": {"ref": ME}, "home": HOME, "stream": "conf"})
+                                         "examiner": {"ref": ME}, "stream": "conf",
+                                         "home": {"id": HOME, "key": e.key_id(e.spki(self.seal.public_key()))}})
         self.add("open", "key.add", self.key_body(self.key, "person", actor={"ref": ME}))
         self.add("open", "record.put", {"record": ME, "type": "actor", "content": {"name": "Examiner", "kind": "person"}})
 
@@ -51,8 +52,17 @@ class Forge:
         lines.append(line)
         return digest
 
-    def put(self, n, kind, content, stream="conf", **more):
-        return self.add(stream, "record.put", {"record": rid(n), "type": kind, "content": content, **more})
+    def put(self, n, kind, content, stream="conf", at=None, **more):
+        return self.add(stream, "record.put", {"record": rid(n), "type": kind, "content": content, **more}, at=at)
+
+    def show(self, stream, line, **more):
+        """Open a closed event to the readers of this stream, as it is or with something in it changed."""
+        return self.add(stream, "declassify", {"event": line["event"], "signature": line["signature"], "salt": line["salt"],
+                                               "body": line["body"], "ground": "consent of 19 December", **more})
+
+    def given(self, recipient="client", streams=("open", "conf")):
+        return self.add("log", "export", {"recipient": recipient, "streams": list(streams), "point": "sha256:" + "0" * 64,
+                                          "sha256": "0" * 64, "withheld": []})
 
     def forget(self, digest):
         for lines in self.streams.values():
@@ -60,7 +70,7 @@ class Forge:
                 if e.event_id(line["event"]) == digest:
                     line.pop("body"), line.pop("salt")
 
-    def write(self, path, recipient="team", streams=None, withheld=(), change=None):
+    def write(self, path, recipient="team", streams=None, change=None):
         streams = streams or [s for s in e.AUDIENCE if s in self.streams]
         heads = []
         for s in sorted(self.streams):
@@ -69,7 +79,12 @@ class Forge:
         leaves = [e.leaf(e.head_leaf(salt, e.journal_id(CASE, "main", s), tree, n)) for s, salt, tree, n in heads]
         point = {"v": e.POINT, "deployment": HOME, "seq": 0, "at": "2026-12-19T11:00:00.000Z", "root": e.name(e.root(leaves)),
                  "size": len(leaves)}
-        lines = [{"pack": e.PACK, "case": CASE, "recipient": recipient, "streams": streams, "withheld": list(withheld),
+        try:
+            withheld = journal.closed([(x["event"], x.get("body")) for s in streams for x in self.streams[s]], streams)
+        except (e.FormatError, KeyError, TypeError, AttributeError):
+            withheld = []  # the events are broken on purpose, and the readers are to say so
+        lines = [{"pack": e.PACK, "case": CASE, "recipient": recipient, "streams": streams, "withheld": withheld,
+                  "absent": journal.absent(recipient, streams),
                   "deployment": {"id": HOME, "spki": e.b64(e.spki(self.seal.public_key()))}},
                  {"point": point, "signature": e.sign(self.seal, e.point_id(point))}]
         for s in streams:

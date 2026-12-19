@@ -7,7 +7,7 @@
     "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
     "moment": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"},
     "text": {"type": "string", "minLength": 1},
-    "stream": {"enum": ["open", "lpp-advice", "lpp-lit", "wp", "conf", "pd", "expert-draft", "court", "view-only", "clean-team", "buyer-draft"]},
+    "stream": {"enum": ["open", "lpp-advice", "lpp-lit", "wp", "conf", "pd", "expert-draft", "court", "view-only", "clean-team", "buyer-draft", "log"]},
     "recipient": {"enum": ["team", "client", "counsel", "expert", "other_side", "court"]},
     "ref": {
       "type": "object", "required": ["ref"], "additionalProperties": false,
@@ -15,6 +15,61 @@
     },
     "type": {"enum": ["actor", "request", "source", "act", "excerpt", "claim", "finding", "use", "input", "report"]},
     "content": {"type": "object", "not": {"required": ["id"]}},
+    "signature": {
+      "type": "object", "additionalProperties": false, "required": ["alg", "key", "sig"],
+      "properties": {"alg": {"const": "ES256"}, "key": {"$ref": "#/$defs/digest"}, "sig": {"type": "string", "pattern": "^[A-Za-z0-9_-]{86}$"}}
+    },
+    "header": {
+      "type": "object", "additionalProperties": false,
+      "required": ["v", "case", "branch", "stream", "seq", "kind", "author", "recorded_at", "clock", "core", "schema", "body"],
+      "properties": {
+        "v": {"const": "tabla-event/1"}, "case": {"$ref": "#/$defs/record"}, "branch": {"const": "main"},
+        "stream": {"$ref": "#/$defs/stream"}, "seq": {"type": "integer", "minimum": 0}, "prev": {"$ref": "#/$defs/digest"},
+        "kind": {"enum": ["case.create", "key.add", "key.revoke", "custody.receive", "custody.event", "record.put", "record.retract", "reason", "number.assign", "check.run", "export", "case.conclude", "hold.set", "hold.release", "erase", "declassify", "access", "ai.propose", "ai.accept", "import"]},
+        "author": {"$ref": "#/$defs/digest"}, "recorded_at": {"$ref": "#/$defs/moment"}, "clock": {"$ref": "#/$defs/text"},
+        "core": {"$ref": "#/$defs/digest"}, "schema": {"const": 1}, "body": {"$ref": "#/$defs/digest"}
+      },
+      "if": {"properties": {"seq": {"const": 0}}}, "then": {"not": {"required": ["prev"]}}, "else": {"required": ["prev"]}
+    },
+    "salt": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+    "spki": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
+    "pack.first": {
+      "description": "The first line of an export. absent: the streams this recipient reads by default and the case has none of, or this file leaves out.",
+      "type": "object", "additionalProperties": false, "required": ["pack", "case", "recipient", "streams", "absent", "deployment", "withheld"],
+      "properties": {
+        "pack": {"const": "tabla-pack/1"}, "case": {"$ref": "#/$defs/record"}, "recipient": {"$ref": "#/$defs/recipient"},
+        "streams": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/stream"}},
+        "absent": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/stream"}},
+        "deployment": {"type": "object", "additionalProperties": false, "required": ["id", "spki"], "properties": {"id": {"$ref": "#/$defs/record"}, "spki": {"$ref": "#/$defs/spki"}}},
+        "withheld": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["record", "stream"], "properties": {"record": {"$ref": "#/$defs/record"}, "stream": {"$ref": "#/$defs/stream"}}}}
+      }
+    },
+    "pack.point": {
+      "type": "object", "additionalProperties": false, "required": ["point", "signature"],
+      "properties": {
+        "point": {
+          "type": "object", "additionalProperties": false, "required": ["v", "deployment", "seq", "at", "root", "size"],
+          "properties": {"v": {"const": "tabla-point/1"}, "deployment": {"$ref": "#/$defs/record"}, "seq": {"type": "integer", "minimum": 0}, "prev": {"$ref": "#/$defs/digest"},
+                         "at": {"$ref": "#/$defs/moment"}, "root": {"$ref": "#/$defs/digest"}, "size": {"type": "integer", "minimum": 1}}
+        },
+        "signature": {"$ref": "#/$defs/signature"}, "token": {"$ref": "#/$defs/spki"}
+      }
+    },
+    "pack.journal": {
+      "type": "object", "additionalProperties": false, "required": ["journal", "head", "proof"],
+      "properties": {
+        "journal": {"type": "object", "additionalProperties": false, "required": ["branch", "stream"], "properties": {"branch": {"const": "main"}, "stream": {"$ref": "#/$defs/stream"}}},
+        "head": {"type": "object", "additionalProperties": false, "required": ["salt", "root", "size", "place"],
+                 "properties": {"salt": {"$ref": "#/$defs/salt"}, "root": {"$ref": "#/$defs/digest"}, "size": {"type": "integer", "minimum": 1}, "place": {"type": "integer", "minimum": 0}}},
+        "proof": {"type": "array", "items": {"$ref": "#/$defs/digest"}}
+      }
+    },
+    "pack.event": {
+      "type": "object", "additionalProperties": false, "required": ["event", "signature"],
+      "properties": {"event": {"$ref": "#/$defs/header"}, "signature": {"$ref": "#/$defs/signature"}, "salt": {"$ref": "#/$defs/salt"}, "body": {"type": "object"}},
+      "dependentRequired": {"salt": ["body"], "body": ["salt"]}
+    },
+    "pack.seal": {"type": "object", "additionalProperties": false, "required": ["seal"], "properties": {"seal": {"$ref": "#/$defs/signature"}}},
     "why": {
       "description": "Why a version was replaced: the text, when every reader of the record may read it, or the stream where it lies in an event of its own.",
       "oneOf": [
@@ -37,14 +92,18 @@
         "zone": {"type": "string", "pattern": "^(Z|[+-][0-9]{2}:[0-9]{2})$"},
         "method": {"$ref": "#/$defs/text", "description": "The method of the examination and its version; method_item points into it."},
         "live_snapshot_max_age_days": {"type": "integer", "minimum": 0},
-        "home": {"type": "string", "pattern": "^[0-9a-f]{32}$", "description": "The deployment that alone writes to the main branch."},
+        "home": {
+          "description": "The deployment that alone writes to the main branch, and the key that signs its points and exports.",
+          "type": "object", "additionalProperties": false, "required": ["id", "key"],
+          "properties": {"id": {"$ref": "#/$defs/record"}, "key": {"$ref": "#/$defs/digest"}}
+        },
         "stream": {"$ref": "#/$defs/stream", "description": "Where an event goes when nothing closes it further."}
       }
     },
     "key.add": {
       "type": "object", "additionalProperties": false, "required": ["spki", "holder", "device"],
       "properties": {
-        "spki": {"type": "string", "minLength": 1, "description": "The public key, DER in base64url. Its id is the author of the events it signs."},
+        "spki": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$", "description": "The public key, DER in base64url. Its id is the author of the events it signs."},
         "holder": {"enum": ["person", "orchestrator", "core"], "description": "orchestrator signs what a model proposes; core signs what the program does by itself."},
         "actor": {"$ref": "#/$defs/ref"},
         "device": {"$ref": "#/$defs/text"}
@@ -133,7 +192,8 @@
       "properties": {"record": {"$ref": "#/$defs/record"}, "number": {"type": "string", "pattern": "^[A-Z][0-9]+$"}}
     },
     "check.run": {
-      "type": "object", "additionalProperties": false, "required": ["set", "over", "passed", "errors", "notes"],
+      "description": "Numbers and no words: what a check says about a record may quote it.",
+      "type": "object", "additionalProperties": false, "required": ["set", "over", "passed", "failed", "notes"],
       "properties": {
         "set": {"enum": ["deal", "dispute"]},
         "over": {
@@ -145,9 +205,12 @@
           }
         },
         "passed": {"type": "boolean"},
-        "errors": {"type": "array", "items": {"$ref": "#/$defs/text"}},
+        "failed": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}, "description": "How many times each rule failed: H3, D1, schema, rebuilt."},
         "notes": {"type": "integer", "minimum": 0}
-      }
+      },
+      "if": {"properties": {"passed": {"const": true}}},
+      "then": {"properties": {"failed": {"not": {"minProperties": 1}}}},
+      "else": {"properties": {"failed": {"minProperties": 1}}}
     },
     "export": {
       "type": "object", "additionalProperties": false, "required": ["recipient", "streams", "point", "sha256", "withheld"],
@@ -197,10 +260,11 @@
       }
     },
     "declassify": {
-      "type": "object", "additionalProperties": false, "required": ["event", "salt", "body", "ground"],
+      "type": "object", "additionalProperties": false, "required": ["event", "signature", "salt", "body", "ground"],
       "properties": {
-        "event": {"type": "object", "description": "The header of the event that is opened."},
-        "salt": {"type": "string"}, "body": {"type": "object"},
+        "event": {"$ref": "#/$defs/header", "description": "The header of the event that is opened."},
+        "signature": {"$ref": "#/$defs/signature"},
+        "salt": {"$ref": "#/$defs/salt"}, "body": {"type": "object"},
         "ground": {"$ref": "#/$defs/text"}
       }
     },

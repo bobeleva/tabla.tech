@@ -1,6 +1,6 @@
 """The bytes of the journal: canonical JSON, hashes, ids, commitments, signatures, trees, streams.
 
-After docs/event-format.md, edition 1.2. Nothing here reads a file or a database. verify/verify.mjs is a
+After docs/event-format.md, edition 1.2. Nothing here reads a case or a database. verify/verify.mjs is a
 second implementation of the same rules that shares no code with this one; tests hold the two to the same bytes.
 """
 
@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import unicodedata
+from pathlib import Path
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
@@ -18,11 +19,16 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 EVENT, POINT, PACK = "tabla-event/1", "tabla-point/1", "tabla-pack/1"
 MAX_INT = 2**53 - 1
 MAX_DEPTH = 64
-DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
-HEX16 = re.compile(r"^[0-9a-f]{32}$")
-STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+HEX16 = re.compile(r"[0-9a-f]{32}")
+STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 HEADER = {"v", "case", "branch", "stream", "seq", "kind", "author", "recorded_at", "clock", "core", "schema", "body"}
 P256_ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+
+
+# NFC is settled only for characters a version of Unicode assigns; readers with other versions would disagree.
+LATER = re.compile("[" + "".join("-".join(chr(int(c, 16)) for c in part.split("-")) for part in json.loads(
+    (Path(__file__).resolve().parent.parent / "schema" / "unicode.json").read_text(encoding="utf-8"))["later"].split()) + "]")
 
 
 class FormatError(ValueError):
@@ -36,6 +42,10 @@ def check_text(text):
         text.encode("utf-8")
     except UnicodeEncodeError:
         raise FormatError("a string holds half of a surrogate pair") from None
+    if text.isascii():
+        return
+    if LATER.search(text) or any(unicodedata.category(c) == "Cn" for c in text):
+        raise FormatError(f"a string holds a character Unicode 15.1 does not assign: {text[:40]!r}")
     if not unicodedata.is_normalized("NFC", text):
         raise FormatError(f"a string is not in NFC: {text[:40]!r}")
 
@@ -112,7 +122,7 @@ def name(digest):
 
 
 def raw(text):
-    if not isinstance(text, str) or not DIGEST.match(text):
+    if not isinstance(text, str) or not DIGEST.fullmatch(text):
         raise FormatError(f"not a digest: {text!r}")
     return bytes.fromhex(text[7:])
 
@@ -197,7 +207,7 @@ def inclusion(index, leaves):
 
 def included(index, size, leaf_hash, proof, expected):
     """RFC 9162, section 2.1.3.2."""
-    if not 0 <= index < size:
+    if type(index) is not int or type(size) is not int or not 0 <= index < size:
         return False
     fn, sn, r = index, size - 1, leaf_hash
     for p in proof:
@@ -307,31 +317,27 @@ def signed(public, digest, signature):
 
 def check_header(header):
     """The fields of a header and their shapes; what they refer to is checked with the journal."""
-    if not isinstance(header, dict) or not HEADER <= set(header) <= HEADER | {"prev", "merged"}:
+    if not isinstance(header, dict) or set(header) - {"prev"} != HEADER:
         raise FormatError("a header has the wrong fields")
     if header["v"] != EVENT:
         raise FormatError(f"version {header['v']!r} is not {EVENT}")
-    if not isinstance(header["case"], str) or not HEX16.match(header["case"]):
+    if not isinstance(header["case"], str) or not HEX16.fullmatch(header["case"]):
         raise FormatError("case is 16 bytes in hex")
-    if header["branch"] != "main" and not (isinstance(header["branch"], str) and HEX16.match(header["branch"])):
-        raise FormatError("branch is main or 16 bytes in hex")
-    if header["stream"] not in AUDIENCE:
+    if header["branch"] != "main":
+        raise FormatError("branches are not written in this stage")
+    if not isinstance(header["stream"], str) or header["stream"] not in AUDIENCE:
         raise FormatError(f"no such stream: {header['stream']!r}")
-    for field, least in (("seq", 0), ("schema", 1)):
-        if not isinstance(header[field], int) or isinstance(header[field], bool) or header[field] < least:
-            raise FormatError(f"{field} is an integer from {least}")
+    if type(header["seq"]) is not int or header["seq"] < 0 or type(header["schema"]) is not int or header["schema"] != 1:
+        raise FormatError("seq is an integer from 0, and schema is 1")
     if ("prev" in header) != (header["seq"] > 0):
         raise FormatError("prev is there from seq 1 on, and only then")
     for field in ("author", "core", "body") + (("prev",) if "prev" in header else ()):
         raw(header[field])
-    if not isinstance(header["recorded_at"], str) or not STAMP.match(header["recorded_at"]):
+    if not isinstance(header["recorded_at"], str) or not STAMP.fullmatch(header["recorded_at"]):
         raise FormatError("recorded_at is UTC with milliseconds, 2026-12-19T10:58:03.605Z")
     for field in ("kind", "clock"):
         if not isinstance(header[field], str) or not header[field]:
             raise FormatError(f"{field} is missing")
-    if "merged" in header:
-        for head in header["merged"]:
-            raw(head)
 
 
 # Streams: the ground on which an event is closed decides the journal it lies in, and who may read it.
@@ -352,6 +358,7 @@ AUDIENCE = {
     "view-only":    (YES, ASK, ASK, ASK, YES, ASK),
     "clean-team":   (ASK, NO, YES, ASK, YES, ASK),
     "buyer-draft":  (YES, NO, ASK, NO, NO, NO),
+    "log":          (YES, NO, NO, NO, NO, ASK),
 }
 
 
@@ -369,7 +376,7 @@ def open_to_readers_of(stream, target):
 # References and decimals inside a body. Both are objects of a reserved shape, and an object of that shape
 # is nothing else: text is never taken for one.
 
-DECIMAL = re.compile(r"^-?(0|[1-9][0-9]*)\.[0-9]+$")
+DECIMAL = re.compile(r"-?(0|[1-9][0-9]*)\.[0-9]+")
 
 
 def references(value):
@@ -377,13 +384,13 @@ def references(value):
     reader of this event. A reference or a decimal of the wrong shape is refused."""
     if isinstance(value, dict):
         if "ref" in value and set(value) <= {"ref", "stream"}:
-            if not isinstance(value["ref"], str) or not HEX16.match(value["ref"]):
+            if not isinstance(value["ref"], str) or not HEX16.fullmatch(value["ref"]):
                 raise FormatError("a reference names a record by its 16 bytes in hex")
             if "stream" in value and (not isinstance(value["stream"], str) or value["stream"] not in AUDIENCE):
                 raise FormatError("a reference names no such stream")
             yield value
         elif set(value) == {"decimal"}:
-            if not isinstance(value["decimal"], str) or not DECIMAL.match(value["decimal"]):
+            if not isinstance(value["decimal"], str) or not DECIMAL.fullmatch(value["decimal"]):
                 raise FormatError("a decimal is text like 1234.50")
         else:
             for item in value.values():
