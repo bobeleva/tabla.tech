@@ -9,6 +9,7 @@ when it was written is allowed when it is read.
 
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
 from jsonschema import Draft202012Validator, ValidationError, validators
@@ -67,6 +68,12 @@ def watched_change(old, new, kind):
     return any((f in old) != (f in new) or f in old and not same(old[f], new[f]) for f in fields)
 
 
+def lies_in(kind, stream):
+    """Whether an event of this kind may lie in this stream. An erasure lies where the content was."""
+    return kind in KINDS and (kind not in OPEN_ONLY or stream == "open") and (
+        kind == "erase" or (kind in LOG_ONLY) == (stream == "log"))
+
+
 class State:
     """One case, built event by event in the order of the case. `streams` are the ones at hand; None means
     all of them, as in the store."""
@@ -75,7 +82,8 @@ class State:
         self.streams = streams
         self.id = self.case = self.founder = None
         self.last = ""        # recorded_at of the event before
-        self.keys = {}        # key id -> {public, holder, actor, revoked: (from, recorded) or None}
+        self.opened = None    # recorded_at of the first
+        self.keys = {}        # key id -> {public, holder, actor, added, revoked: when that was recorded, or None}
         self.records = {}     # record id -> {type, stream, event, content, number, given, gone, order, body}
         self.numbers = {}     # printed number -> record id
         self.events = {}      # event id -> (header, body or None)
@@ -107,10 +115,8 @@ class State:
             raise RuleError(f"{at}: recorded_at does not grow: {header['recorded_at']} after {self.last}")
         if first != (kind == "case.create") or self.id is None and not first:
             raise RuleError(f"{at}: a case is opened by its first open event, and only by it")
-        if (kind in OPEN_ONLY) and stream != "open" or (kind in LOG_ONLY) != (stream == "log"):
+        if not lies_in(kind, stream):
             raise RuleError(f"{at}: {kind} does not lie in {stream}")
-        if kind not in KINDS:
-            raise RuleError(f"{at}: no such kind of event: {kind}")
         self._author(header, at)
         if body is None:
             if kind in NEVER_ERASED:
@@ -126,7 +132,7 @@ class State:
             if isinstance(body.get("reason"), dict):
                 self.reasons.append((at, body["reason"]["stream"], digest))
         if first:
-            self.id, self.founder = header["case"], header["author"]
+            self.id, self.founder, self.opened = header["case"], header["author"], header["recorded_at"]
         self.last = header["recorded_at"]
         self.heads.setdefault(stream, []).append(digest)
         self.events[digest] = (header, body)
@@ -134,17 +140,15 @@ class State:
     def _author(self, header, at):
         """The key was in the register before, was not known to be lost, and may sign this kind."""
         kind, author = header["kind"], header["author"]
-        key = self.keys.get(author)
-        if key is None:
-            if kind == "case.create" or kind == "key.add" and not self.keys and author == self.founder:
-                return
-            raise RuleError(f"{at}: the author's key was never added")
+        key, first = self.keys.get(author), not self.keys and (self.founder is None or author == self.founder)
+        if first and kind in ("case.create", "key.add"):
+            return
+        if key is None or header["recorded_at"] < key["added"] and kind != "case.create":
+            raise RuleError(f"{at}: the author's key was never added before it")
         if key["holder"] != "person" and kind not in HOLDERS[key["holder"]] or key["holder"] == "person" and kind == "ai.propose":
             raise RuleError(f"{at}: a {kind} is not signed by a key of {key['holder']}")
-        if key["revoked"]:
-            lost, known = key["revoked"]
-            if header["recorded_at"] > known:
-                raise RuleError(f"{at}: signed after its key was revoked")
+        if key["revoked"] and header["recorded_at"] > key["revoked"]:
+            raise RuleError(f"{at}: signed after its key was revoked")
 
     def _plain(self, header, digest, body):
         pass
@@ -159,7 +163,8 @@ class State:
             raise RuleError(f"key.add: {key} is there already")
         if not self.keys and (key != header["author"] or body["holder"] != "person"):
             raise RuleError("key.add: the first key declared is the one that opened the case, and a person holds it")
-        self.keys[key] = {"public": e.public_key(der), "holder": body["holder"], "actor": body.get("actor"), "revoked": None}
+        self.keys[key] = {"public": e.public_key(der), "holder": body["holder"], "actor": body.get("actor"),
+                          "added": header["recorded_at"], "revoked": None}
 
     def _key_revoke(self, header, digest, body):
         key = self.keys.get(body["key"])
@@ -167,7 +172,11 @@ class State:
             raise RuleError(f"key.revoke: {body['key']} was never added, or is revoked already")
         if body["from"] > header["recorded_at"]:
             raise RuleError("key.revoke: from a time that has not come")
-        key["revoked"] = (body["from"], header["recorded_at"])
+        if key["holder"] == "person" and not any(
+                k is not key and k["holder"] == "person" and not k["revoked"] for k in self.keys.values()):
+            raise RuleError("key.revoke: no other key of a person would be left, and nobody could write to the case again; "
+                            "add the new key first")
+        key["revoked"] = header["recorded_at"]
         self.doubtful += [f"{h['stream']} {h['seq']}" for h, _ in self.events.values()
                           if h["author"] == body["key"] and h["recorded_at"] >= body["from"]]
 
@@ -284,6 +293,9 @@ class State:
         e.check_header(shown)
         if shown["kind"] == "declassify":
             raise RuleError("declassify: opens an event that opens another; open that one")
+        if not lies_in(shown["kind"], shown["stream"]) or shown["recorded_at"] < self.opened:
+            raise RuleError("declassify: an event that cannot lie there, or is older than the case")
+        self._author(shown, "declassify")
         shape(shown["kind"], body["body"], f"{stream} {header['seq']} declassify, {shown['kind']}")
         if shown["case"] != header["case"] or shown["recorded_at"] >= header["recorded_at"]:
             raise RuleError("declassify: an event of another case, or of a later time")
@@ -336,12 +348,12 @@ class State:
             elif named is not None and named != target["stream"]:
                 errors.append(f"{at}: says the record lies in {named}, and it lies in {target['stream']}")
         given = {(h["stream"], b["of"]) for h, b in self.events.values() if h["kind"] == "reason" and b}
-        blank = {h["stream"] for h, b in self.events.values() if h["kind"] == "reason" and not b}
+        blank = Counter(h["stream"] for h, b in self.events.values() if h["kind"] == "reason" and not b)
         errors += [f"{stream}: gives the reason of an event that is not there" for stream, of in sorted(given)
                    if self.streams is None and of not in self.events]
-        for at, stream, digest in self.reasons:
-            if self.has(stream) and (stream, digest) not in given and stream not in blank:
-                errors.append(f"{at}: says its reason lies in {stream}, and it does not")
+        nowhere = [(at, stream) for at, stream, digest in self.reasons if self.has(stream) and (stream, digest) not in given]
+        lost = Counter(stream for _, stream in nowhere)  # an erased reason says no more of what it was the reason
+        errors += [f"{at}: says its reason lies in {stream}, and it does not" for at, stream in nowhere if lost[stream] > blank[stream]]
         for digest, (header, body) in self.events.items():
             if (body is None) != (digest in self.erased):
                 errors.append(f"{header['stream']} {header['seq']}: " + (

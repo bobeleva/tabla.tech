@@ -198,7 +198,7 @@
         "set": {"enum": ["deal", "dispute"]},
         "over": {
           "description": "The journals as they stood: the size and the root of each.",
-          "type": "object", "minProperties": 1,
+          "type": "object", "minProperties": 1, "propertyNames": {"$ref": "#/$defs/stream"},
           "additionalProperties": {
             "type": "object", "additionalProperties": false, "required": ["size", "root"],
             "properties": {"size": {"type": "integer", "minimum": 1}, "root": {"$ref": "#/$defs/digest"}}

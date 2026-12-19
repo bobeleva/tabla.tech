@@ -178,7 +178,9 @@ def evaluate(deal):
                    records.get("claims"), records.get("uses"), records.get("findings"))
     hard_errors, notes = ev.check(case)
     report = Report()
-    if "parameters" in records:
+    if ev.references(case):
+        pass  # something names what is not there, and nothing can be rebuilt from it
+    elif "parameters" in records:
         notes += rebuild(deal, records, case, report)
     else:
         for kid, claim in case.claims.items():

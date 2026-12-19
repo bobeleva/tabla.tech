@@ -3,7 +3,8 @@
     python tools/journal.py import  deals/bletchley STORE     records of a case in YAML into a new journal
     python tools/journal.py log     STORE                     the events, one a line
     python tools/journal.py check   STORE                     project the records, run their set, record the run
-    python tools/journal.py point   STORE [--token F --at N]  a point over every journal; or the token given over one
+    python tools/journal.py point   STORE                     a point over every journal; --token F --ca F --at N keeps
+                                                              the time-stamp an authority gave over one
     python tools/journal.py export  STORE RECIPIENT FILE      what one recipient may read, as one file; --at N, --open
     python tools/journal.py verify  FILE [--ca F]             check such a file; needs no store; --earlier FILE
     python tools/journal.py project STORE|FILE FOLDER         the records as YAML again
@@ -14,7 +15,6 @@ folder on an encrypted disk.
 """
 
 import argparse
-import fcntl
 import hashlib
 import hmac
 import os
@@ -24,6 +24,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -43,6 +44,7 @@ CREATE TABLE IF NOT EXISTS points (
 CREATE TABLE IF NOT EXISTS heads (
   point INTEGER NOT NULL REFERENCES points(seq), place INTEGER NOT NULL, case_id TEXT NOT NULL, branch TEXT NOT NULL,
   stream TEXT NOT NULL, salt BLOB NOT NULL, root BLOB NOT NULL, size INTEGER NOT NULL, PRIMARY KEY (point, place)) STRICT;
+CREATE TABLE IF NOT EXISTS doomed (object TEXT PRIMARY KEY) STRICT;
 CREATE TRIGGER IF NOT EXISTS events_stay BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'events are never deleted'); END;
 CREATE TRIGGER IF NOT EXISTS events_fixed BEFORE UPDATE ON events
   WHEN NEW.case_id IS NOT OLD.case_id OR NEW.branch IS NOT OLD.branch OR NEW.stream IS NOT OLD.stream
@@ -61,13 +63,25 @@ def now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
+def step(moment):
+    """A few milliseconds past `moment`: as many as chance says, so that a gap between two events does not count
+    the closed ones between them."""
+    later = datetime.fromisoformat(moment.replace("Z", "+00:00")) + timedelta(milliseconds=1 + secrets.randbelow(9))
+    return later.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
 def after(moment):
-    """The present, or a millisecond past `moment` when the clock is not ahead of it; and which of the two."""
-    here = now()
-    if here > moment:
-        return here, "device"
-    later = datetime.fromisoformat(moment.replace("Z", "+00:00")) + timedelta(milliseconds=1)
-    return later.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z", "held"
+    """The present, and where it came from: the clock of the device, waited for when it is a little behind
+    `moment`; or, when it is far behind, a step past that."""
+    for _ in range(2):
+        here = now()
+        if here > moment:
+            return here, "device"
+        behind = datetime.fromisoformat(moment.replace("Z", "+00:00")) - datetime.fromisoformat(here.replace("Z", "+00:00"))
+        if behind > timedelta(seconds=5):
+            break
+        time.sleep(behind.total_seconds() + 0.002)
+    return step(moment), "held"
 
 
 def _sync(folder):
@@ -119,6 +133,10 @@ class Store:
 
     def __init__(self, folder, device="device"):
         self.folder = Path(folder)
+        try:
+            import fcntl
+        except ImportError:
+            raise RuleError("a store needs a POSIX system; a file can be verified on any") from None
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         keys = self.folder / "keys"
         with open(self.folder / ".lock", "w") as lock:
@@ -131,10 +149,16 @@ class Store:
             for pragma in ("journal_mode=WAL", "synchronous=FULL", "fullfsync=ON", "foreign_keys=ON", "secure_delete=ON",
                            "trusted_schema=OFF"):
                 self.db.execute(f"PRAGMA {pragma}")
-            self.db.executescript(TABLES)
+            if not self.db.execute("SELECT 1 FROM sqlite_schema WHERE name = 'doomed'").fetchone():
+                self.db.executescript(TABLES)
+        if not self.db.execute("SELECT 1 FROM events LIMIT 1").fetchone() and (
+                any(keys.glob("*.files")) or any(p.is_file() for p in (self.folder / "objects").rglob("*"))):
+            self.db.close()
+            raise RuleError("the journal is missing or empty, and the files of a case are here: put journal.sqlite back")
         self.core = core()
         self.states, self.writing, self.broken, self.seen = {}, False, None, None
-        self.tidy()
+        if self.db.execute("SELECT 1 FROM doomed LIMIT 1").fetchone():
+            self.destroy()  # an erasure that was cut short
 
     def close(self):
         self.db.close()
@@ -175,7 +199,7 @@ class Store:
                 raise
             return
         self.db.execute("BEGIN IMMEDIATE")
-        self.writing, self.broken, self.touched = True, None, set()
+        self.writing, self.broken, self.touched, self.placed, self.moment = True, None, set(), [], None
         version, = self.db.execute("PRAGMA data_version").fetchone()
         if version != self.seen:
             self.states, self.seen = {}, version  # another program wrote: read the cases again
@@ -189,6 +213,8 @@ class Store:
                     raise RuleError("; ".join(errors))
             self.db.execute("COMMIT")
         except BaseException:
+            for path in self.placed:  # copies only this command took in
+                path.unlink(missing_ok=True)
             self.db.execute("ROLLBACK")
             for case in self.touched:
                 self.states.pop(case, None)
@@ -209,10 +235,13 @@ class Store:
             ids = state.heads.get(stream, [])
             salt = secrets.token_bytes(32)
             content = e.canonical(body)
-            point = self.db.execute("SELECT point FROM points ORDER BY seq DESC LIMIT 1").fetchone()
-            when, clock = after(max(state.last, e.parse(point[0])["at"] if point else ""))
+            if self.moment is None:  # the first event of a command asks the clock; the others follow it
+                point = self.db.execute("SELECT point FROM points ORDER BY seq DESC LIMIT 1").fetchone()
+                self.moment, self.clock = after(max([state.last or "", e.parse(point[0])["at"] if point else ""]))
+            else:
+                self.moment = step(max(self.moment, state.last))
             header = {"v": e.EVENT, "case": case, "branch": "main", "stream": stream, "seq": len(ids), "kind": kind,
-                      "author": e.key_id(e.spki(key.public_key())), "recorded_at": when, "clock": clock,
+                      "author": e.key_id(e.spki(key.public_key())), "recorded_at": self.moment, "clock": self.clock,
                       "core": self.core, "schema": 1, "body": e.commitment(salt, body)}
             if ids:
                 header["prev"] = ids[-1]
@@ -265,18 +294,33 @@ class Store:
     def receive(self, case, content, *, path=None, seen=None, stream=None, record=None, other=None):
         """A carrier: the bytes we take in, or, when the original stays where it is, how it was looked at."""
         body = {"record": record or secrets.token_hex(16), "content": content}
-        with self.command():  # the copy is made under the lock, so that tidy() never takes it for a stray
-            if path is not None:
-                digest, size, place = self._keep(case, Path(path))
-                body["file"] = {"sha256": digest, "size": size, "object": place}
-                if other:
-                    body["file"]["other"] = other
-            else:
-                body["seen"] = seen
+        if path is None:
+            body["seen"] = seen
             self.append(case, stream or self.state(case).case["stream"], "custody.receive", body)
+            return body["record"]
+        part, digest, size, place = self._copy(case, Path(path))  # before the command: others may write meanwhile
+        try:
+            body["file"] = {"sha256": digest, "size": size, "object": place, **({"other": other} if other else {})}
+            with self.command():
+                self._place(part, place)
+                self.append(case, stream or self.state(case).case["stream"], "custody.receive", body)
+        finally:
+            part.unlink(missing_ok=True)
         return body["record"]
 
-    def _keep(self, case, path):
+    def _object(self, place):
+        return self.folder / "objects" / place[:2] / place
+
+    def _place(self, part, place):
+        target = self._object(place)
+        if not target.exists():
+            target.parent.mkdir(exist_ok=True)
+            os.replace(part, target)
+            self.placed.append(target)
+            _sync(target.parent)
+            _sync(target.parent.parent)
+
+    def _copy(self, case, path):
         """Copy a file into the store, hashing what is written, and name it so that the name says nothing."""
         part = self.folder / "objects" / f"{secrets.token_hex(8)}.part"
         part.parent.mkdir(parents=True, exist_ok=True)
@@ -289,17 +333,15 @@ class Store:
             copy.flush()
             os.fsync(copy.fileno())
         files = _secret(self.folder / "keys" / f"{case}.files", lambda: secrets.token_bytes(32), 32)
-        place = hmac.new(files, digest.digest(), hashlib.sha256).hexdigest()
-        target = self.folder / "objects" / place[:2] / place
-        target.parent.mkdir(exist_ok=True)
         os.chmod(part, 0o400)
-        os.replace(part, target)
-        _sync(target.parent)
-        _sync(target.parent.parent)
-        return digest.hexdigest(), size, place
+        return part, digest.hexdigest(), size, hmac.new(files, digest.digest(), hashlib.sha256).hexdigest()
 
     def number(self, case, record, number):
         self.append(case, self.state(case).records[record]["stream"], "number.assign", {"record": record, "number": number})
+
+    def explain(self, case, digest, text):
+        """Why an event was written, said afterwards: beside it, for every reader of it."""
+        self.append(case, self.state(case).events[digest][0]["stream"], "reason", {"of": digest, "text": text})
 
     def hold(self, case, ground):
         """A legal hold on the case. Returns what release() takes."""
@@ -312,7 +354,9 @@ class Store:
         """Destroy the content of records: every version, every event in any stream that repeats it or says
         why it was changed, what happened to a carrier, the hashes of the files it was imported from, and the
         copies only it held. What stays is that something was there, and that it was erased, when and on
-        what ground. Returns what is left to be done."""
+        what ground. Returns what is left for a person to look at."""
+        if self.writing:
+            raise RuleError("erase is a command of its own")
         with self.command():
             state, rids, gone, found = self.state(case), set(records), set(), set()
             while True:
@@ -324,7 +368,12 @@ class Store:
                 gone |= more
             if not set(records) <= found:
                 raise RuleError("erase: no such record, or nothing of it is left")
-            gone |= {d for d, (h, b) in state.events.items() if h["kind"] == "import" and b}
+            before = set()  # an import names the files of what it brought: the records written before it
+            for d, (h, b) in state.events.items():
+                if h["kind"] == "import" and b and before & gone:
+                    gone.add(d)
+                before.add(d)
+            files = {b["file"]["object"] for d in gone if "file" in (b := state.events[d][1])}
             for stream, ids in list(state.heads.items()):
                 here = [d for d in ids if d in gone]
                 if here:
@@ -334,15 +383,47 @@ class Store:
                     self.db.executemany("UPDATE events SET body = NULL, salt = NULL WHERE id = ?", [(d,) for d in here])
                     for d in here:
                         state.events[d] = (state.events[d][0], None)
+            self.db.executemany("INSERT OR IGNORE INTO doomed VALUES (?)", [(f,) for f in files])
         self.states.pop(case, None)
-        numbers = {rid: r["number"] or f"a {r['type']} without a number" for rid, r in state.records.items()}
-        naming = sorted({numbers[b["record"]] for h, b in state.events.values() if b and b.get("record") in numbers
-                         and b["record"] not in rids and any(r["ref"] in rids for r in e.references(b))})
-        left = ["these name what was erased; see whether they repeat it: " + ", ".join(naming)] if naming else []
-        left += [] if self.tidy() else ["another program has the journal open: until it closes, the old content stays in "
-                                       "journal.sqlite-wal; open the store again after that"]
+        naming = set()
+        for h, b in state.events.values():
+            if b and h["kind"] not in ("erase", "export") and any(r["ref"] in rids for r in e.references(b)):
+                number = (state.records.get(b.get("record")) or {}).get("number")
+                naming.add(number if number and h["kind"] != "ai.propose" else f"{h['kind']} ({h['stream']} {h['seq']})")
+        left = ["these name what was erased; see whether they repeat it: " + ", ".join(sorted(naming))] if naming else []
+        left += self.destroy()
+        strays = self.strays()
+        if strays:
+            left.append("no event names these files; see whether one is a copy of what was erased: " + ", ".join(strays))
         self.state(case)
         return left
+
+    def destroy(self):
+        """Finish an erasure: the files it named, the records a check left in clear, and the write-ahead log,
+        where the old content still stands. Returns what could not be done."""
+        for folder in self.folder.glob("check-*"):
+            shutil.rmtree(folder, ignore_errors=True)
+        try:
+            with self.command():  # nobody takes the same file in again while it goes
+                for place, in self.db.execute("SELECT object FROM doomed").fetchall():
+                    if place not in self._named():
+                        self._object(place).unlink(missing_ok=True)
+                self.db.execute("DELETE FROM doomed")
+            busy, _, _ = self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        except sqlite3.OperationalError:
+            busy = True
+        return ["another program has the journal open: until it closes, the old content stays in journal.sqlite-wal; "
+                "open the store again after that"] if busy else []
+
+    def strays(self):
+        """Files no event names: what a crash left, or what a journal put back from an older copy does not know
+        yet. Nothing here removes them."""
+        named = self._named()
+        return sorted(str(p.relative_to(self.folder)) for p in (self.folder / "objects").rglob("*")
+                      if p.is_file() and p.name not in named)
+
+    def _named(self):
+        return {b["file"]["object"] for c in self.cases() for _, b in self.state(c).events.values() if b and "file" in b}
 
     @staticmethod
     def _holds(header, body, rids, gone):
@@ -355,22 +436,6 @@ class Store:
         if kind == "declassify":
             return body["body"].get("record") in rids or e.event_id(body["event"]) in gone
         return body.get("record") in rids or kind == "custody.event" and body["content"]["carrier"]["ref"] in rids
-
-    def tidy(self):
-        """Remove every file in the store that no event names, what a crash or an erasure left behind, and
-        fold the write-ahead log away. False when another program keeps the log from being folded."""
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            named = {e.parse(body)["file"]["object"] for body, in self.db.execute(
-                "SELECT body FROM events WHERE body IS NOT NULL AND instr(header, CAST('\"custody.receive\"' AS BLOB)) "
-                "AND instr(body, CAST('\"object\"' AS BLOB))") if "file" in e.parse(body)}
-            for path in (self.folder / "objects").rglob("*"):
-                if path.is_file() and path.name not in named:
-                    path.unlink()
-        finally:
-            self.db.execute("ROLLBACK")
-        busy, _, _ = self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
-        return not busy
 
     # Points and exports.
 
@@ -405,14 +470,17 @@ class Store:
                                 [(point["seq"], place, *head) for place, head in enumerate(heads)])
         return point
 
-    def stamp(self, seq, token):
-        """Keep the RFC 3161 token an authority gave over a point: over SHA-256 of the point's canonical bytes."""
+    def stamp(self, seq, token, ca):
+        """Keep the RFC 3161 token an authority gave over a point, once openssl has verified it against the
+        authority's certificate: a point takes one token, and for good."""
         row = self.db.execute("SELECT point FROM points WHERE seq = ?", (seq,)).fetchone()
         if row is None:
             raise RuleError(f"there is no point {seq}")
         data = row[0]
-        if stamped(token)[0] != hashlib.sha256(data).hexdigest():
+        if e.stamped(token)[0] != hashlib.sha256(data).digest():
             raise RuleError("the token is not over this point")
+        if not vouched(data, token, ca):
+            raise RuleError("the token does not verify against that authority")
         self.db.execute("UPDATE points SET token = ? WHERE seq = ?", (token, seq))
 
     def export(self, case, recipient, path, opened=None, at=None):
@@ -434,14 +502,16 @@ class Store:
             refused = [s for s in opened if s not in streams or e.may_read(recipient, s) == e.YES]
             if refused:
                 raise RuleError(f"{', '.join(refused)}: not here, never given to {recipient}, or theirs without a decision")
+            why = {(h["stream"], b["of"]) for h, b in state.events.values() if h["kind"] == "reason" and b}
             for s in streams:
                 for digest in state.heads[s][:sizes[s]]:
                     if digest in state.erased and state.heads[s].index(state.erased[digest]) >= sizes[s]:
                         raise RuleError(f"something under point {at} was erased since; make a new point")
                 for digest in state.heads[s][sizes[s]:]:
                     body = state.events[digest][1] or {}
-                    if body.get("prior") in state.heads[s][:sizes[s]] and "reason" not in body:
-                        raise RuleError(f"something under point {at} was replaced since, and no reason given; make a new point")
+                    if body.get("prior") in state.heads[s][:sizes[s]] and "reason" not in body and (s, digest) not in why:
+                        raise RuleError(f"{s} {state.events[digest][0]['seq']} replaced since what point {at} holds, and gives no "
+                                        "reason: give it with explain(), or make a new point")
             lines = self._lines(case, recipient, streams, at)
             data = b"".join(line + b"\n" for line in lines)
             digest = e.point_id(e.parse(lines[1])["point"])
@@ -539,23 +609,14 @@ def replay(state, events):
     return errors
 
 
-def stamped(token):
-    """What an RFC 3161 response says, read with openssl: the message imprint in hex when it is SHA-256, and
-    the time."""
+def vouched(data, token, ca):
+    """Whether the token over these bytes was signed by the authority whose certificate this is."""
     with tempfile.TemporaryDirectory() as folder:
-        path = Path(folder) / "t.tsr"
-        path.write_bytes(token)
-        text = subprocess.run(["openssl", "ts", "-reply", "-in", str(path), "-text"], capture_output=True, text=True).stdout
-    when = next((line.partition(":")[2].strip() for line in text.splitlines() if line.startswith("Time stamp:")), None)
-    if "Hash Algorithm: sha256" not in text or "Message data:" not in text:
-        return None, when
-    digits = ""
-    for line in text.split("Message data:", 1)[1].splitlines()[1:]:
-        head, dash, rest = line.partition(" - ")
-        if not dash or len(head.strip()) != 4:
-            break
-        digits += rest[:47].replace("-", " ").replace(" ", "")
-    return digits, when
+        (Path(folder) / "p").write_bytes(data)
+        (Path(folder) / "t").write_bytes(token)
+        run = subprocess.run(["openssl", "ts", "-verify", "-data", f"{folder}/p", "-in", f"{folder}/t", "-CAfile", str(ca)],
+                             capture_output=True, text=True)
+    return "Verification: OK" in run.stdout
 
 
 def verify(path, ca=None, earlier=None):
@@ -565,24 +626,32 @@ def verify(path, ca=None, earlier=None):
         state, pack, point, errors, notes = _verify(path, ca)
         if earlier is not None:
             before, first, then, wrong, _ = _verify(earlier, None)
-            errors += [f"the earlier file: {line}" for line in wrong] + _follows(before, first, then, state, pack, point)
+            more, beside = _follows(before, first, then, state, pack, point)
+            errors += [f"the earlier file: {line}" for line in wrong] + more
+            notes += beside
     except (KeyError, IndexError, TypeError, AttributeError, OverflowError, RecursionError) as error:
         raise e.FormatError(f"the file is malformed ({type(error).__name__}: {error})") from error
     return state, pack, errors, notes
 
 
 def _follows(before, first, then, state, pack, point):
-    """Whether a later file holds what an earlier one did, in place, and explains what it changed of it."""
+    """Whether a later file holds what an earlier one did, in place, and explains what it changed of it; and
+    what could not be compared."""
     if first["case"] != pack["case"] or first["deployment"] != pack["deployment"]:
-        return ["the earlier file is of another case or another deployment"]
+        return ["the earlier file is of another case or another deployment"], []
     if point["seq"] < then["seq"]:
-        return ["the earlier file is the later one"]
-    errors = []
+        return ["the earlier file is the later one"], []
+    errors, notes = [], []
+    if point["seq"] == then["seq"] and point != then or point["seq"] == then["seq"] + 1 and point["prev"] != e.point_id(then):
+        errors.append("the points of the two files do not follow each other: they are of two histories")
+    why = {b["of"] for h, b in state.events.values() if h["kind"] == "reason" and b}
     for stream, old in before.heads.items():
         new = state.heads.get(stream)
         if new is None:
             if stream in pack["streams"] or stream in pack["absent"]:
                 errors.append(f"{stream}: was in the earlier file and is gone")
+            else:
+                notes.append(f"{stream}: was in the earlier file, is not in this one, and was not compared")
             continue
         if new[:len(old)] != old:
             errors.append(f"{stream}: is not the same journal the earlier file held")
@@ -591,9 +660,9 @@ def _follows(before, first, then, state, pack, point):
             header, body = state.events[digest]
             if header["recorded_at"] <= then["at"]:
                 errors.append(f"{stream} {header['seq']}: is dated before the point of the earlier file, and was not in it")
-            if body and body.get("prior") in before.events and "reason" not in body:
+            if body and body.get("prior") in before.events and "reason" not in body and digest not in why:
                 errors.append(f"{stream} {header['seq']}: replaces a version the earlier file gave out, and gives no reason")
-    return errors
+    return errors, notes
 
 
 def _verify(path, ca):
@@ -614,6 +683,7 @@ def _verify(path, ca):
     if lines[-1]["seal"]["key"] != sealing or not e.signed(deployment, e.name(e.h("pack", body)), lines[-1]["seal"]):
         errors.append("the seal of the file does not hold")
     point = pointed["point"]
+    e.check_moment(point["at"])
     if point["deployment"] != pack["deployment"]["id"]:
         errors.append("the point is of another deployment")
     if ("prev" in point) != (point["seq"] > 0):
@@ -665,26 +735,24 @@ def _verify(path, ca):
     if pack["withheld"] != closed(state.events.values(), pack["streams"]):
         errors.append("the list of what is withheld is not true to the events")
 
-    notes.append(f"made at point {point['seq']}, {point['at']}; whether there is a later one, only the sender can say")
+    notes.append(f"made at point {point['seq']}, {point['at']}; whether there is a later one, or another history of the case "
+                 "under this one, no file can say: compare two with --earlier")
     if "token" not in pointed:
         notes.append("the point carries no time-stamp: nothing here proves when it was made")
     else:
         token = e.unb64(pointed["token"])
-        over, when = stamped(token)
-        if over != hashlib.sha256(e.canonical(point)).hexdigest():
+        over, when = e.stamped(token)
+        if over != hashlib.sha256(e.canonical(point)).digest():
             errors.append("the time-stamp is not over this point")
-        elif ca is None:
-            notes.append(f"a time-stamp of {when} is over this point; name its authority's certificate with --ca to verify it")
+        if point["at"] > e.day_after(when):
+            errors.append(f"the point is dated {point['at']}, more than a day after its own time-stamp, {when}")
+        if ca is None:
+            notes.append(f"the point carries what reads as a time-stamp of {when}; nobody has vouched for it yet: name the "
+                         "certificate of its authority with --ca")
+        elif vouched(e.canonical(point), token, ca):
+            notes.append(f"everything here existed by {when}, says the time-stamp of that authority")
         else:
-            with tempfile.TemporaryDirectory() as folder:
-                (Path(folder) / "p").write_bytes(e.canonical(point))
-                (Path(folder) / "t").write_bytes(token)
-                run = subprocess.run(["openssl", "ts", "-verify", "-data", f"{folder}/p", "-in", f"{folder}/t", "-CAfile", str(ca)],
-                                     capture_output=True, text=True)
-            if "Verification: OK" in run.stdout:
-                notes.append(f"everything here existed by {when}, says the time-stamp of that authority")
-            else:
-                errors.append("the time-stamp does not verify against that authority")
+            errors.append("the time-stamp does not verify against that authority")
     if pack["absent"]:
         notes.append("the sender says there is nothing for you in: " + ", ".join(pack["absent"]))
     if pack["withheld"]:
@@ -715,6 +783,7 @@ def main(argv=None):
             command.add_argument(argument)
         if word == "point":
             command.add_argument("--token", help="an RFC 3161 response over the last point, or over --at")
+            command.add_argument("--ca", help="the certificate of the authority that gave it")
             command.add_argument("--at", type=int)
         if word == "export":
             command.add_argument("--at", type=int, help="an earlier point, to send it with its token")
@@ -745,8 +814,7 @@ def main(argv=None):
             if (Path(args.store) / "journal.sqlite").exists():
                 print("that store exists already")
                 return 1
-            part, changed = Path(str(args.store) + ".part"), []
-            shutil.rmtree(part, ignore_errors=True)
+            part, changed = Path(f"{args.store}.{secrets.token_hex(8)}.part"), []
             try:
                 store = Store(part)
                 case = records.read(store, Path(args.case), changed)
@@ -776,20 +844,24 @@ def main(argv=None):
             print(f"{'passed' if passed else 'failed'}: {len(errors)} errors, {len(notes)} notes")
             for line in errors:
                 print("  INVALID  " + line)
+            for name in store.strays():
+                print(f"  NOTE     no event names the file {name}")
             return 0 if passed else 1
         elif args.do == "point":
+            if args.token and not args.ca:
+                raise RuleError("a point takes one token, and for good: name the authority's certificate with --ca")
             if args.token:
                 seq = args.at
                 if seq is None:
                     seq, = store.db.execute("SELECT max(seq) FROM points").fetchone()
-                store.stamp(seq, Path(args.token).read_bytes())
+                store.stamp(seq, Path(args.token).read_bytes(), args.ca)
             else:
                 sys.stdout.buffer.write(e.canonical(store.point()))
         elif args.do == "export":
             opened = dict(item.split("=", 1) if "=" in item else (item, "") for item in args.open)
             print("given: " + ", ".join(store.export(case, args.recipient, args.file, opened, args.at)))
         return 0
-    except (RuleError, e.FormatError, OSError) as error:
+    except (RuleError, e.FormatError, OSError, sqlite3.Error) as error:
         print(f"refused: {printable(str(error))}")
         return 1
 

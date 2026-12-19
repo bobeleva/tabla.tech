@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import unicodedata
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from cryptography.exceptions import InvalidSignature
@@ -333,8 +334,7 @@ def check_header(header):
         raise FormatError("prev is there from seq 1 on, and only then")
     for field in ("author", "core", "body") + (("prev",) if "prev" in header else ()):
         raw(header[field])
-    if not isinstance(header["recorded_at"], str) or not STAMP.fullmatch(header["recorded_at"]):
-        raise FormatError("recorded_at is UTC with milliseconds, 2026-12-19T10:58:03.605Z")
+    check_moment(header["recorded_at"])
     for field in ("kind", "clock"):
         if not isinstance(header[field], str) or not header[field]:
             raise FormatError(f"{field} is missing")
@@ -398,3 +398,78 @@ def references(value):
     elif isinstance(value, list):
         for item in value:
             yield from references(item)
+
+
+def check_moment(text):
+    """A time of the journal, and one that the calendar has."""
+    try:
+        if STAMP.fullmatch(text) and datetime.fromisoformat(text.replace("Z", "+00:00")):
+            return
+    except (TypeError, ValueError):
+        pass
+    raise FormatError(f"a time is UTC with milliseconds, 2026-12-19T10:58:03.605Z, and not {text!r}")
+
+
+# An RFC 3161 response, read by the place of each part in its DER and not by search. This says what a token is
+# over and what time it names; who signed it only openssl can tell, with a certificate the reader trusts.
+
+SIGNED_DATA, TST_INFO, SHA256 = "2a864886f70d010702", "2a864886f70d0109100104", "608648016503040201"
+
+
+def _der(data, tag):
+    """The content of the value that stands first, and what comes after it."""
+    if len(data) < 2 or data[0] != tag or data[1] in (0x80, 0xFF):
+        raise FormatError("not an RFC 3161 response in DER")
+    length, start = data[1], 2
+    if length > 127:
+        start += length & 127
+        if start > 6 or start > len(data):
+            raise FormatError("not an RFC 3161 response in DER")
+        length = int.from_bytes(data[2:start], "big")
+    if start + length > len(data):
+        raise FormatError("not an RFC 3161 response in DER")
+    return data[start:start + length], data[start + length:]
+
+
+def _last(data, *tags):
+    for tag in tags:
+        _, data = _der(data, tag)
+    return data
+
+
+def stamped(token):
+    """The SHA-256 a token is over, and its time as the journal writes times."""
+    response, rest = _der(token, 0x30)
+    status, content = _der(response, 0x30)
+    granted, _ = _der(status, 0x02)
+    if rest or granted not in (b"\0", b"\1"):
+        raise FormatError("the time-stamp was not granted, or something follows it")
+    content, rest = _der(content, 0x30)
+    kind, signed = _der(content, 0x06)
+    signed = _der(_der(signed, 0xA0)[0], 0x30)[0]
+    parts = _last(signed, 0x02, 0x31)
+    info, parts = _der(parts, 0x30)
+    while parts and parts[0] in (0xA0, 0xA1):  # certificates, revocation lists
+        parts = _der(parts, parts[0])[1]
+    signers, after = _der(parts, 0x31)
+    what, info = _der(info, 0x06)
+    if rest or after or not signers or kind.hex() != SIGNED_DATA or what.hex() != TST_INFO:
+        raise FormatError("not a time-stamp that somebody signed")
+    stamp = _der(_der(_der(info, 0xA0)[0], 0x04)[0], 0x30)[0]
+    over, stamp = _der(_last(stamp, 0x02, 0x06), 0x30)
+    how, digest = _der(over, 0x30)
+    if _der(how, 0x06)[0].hex() != SHA256:
+        raise FormatError("the time-stamp is not over SHA-256")
+    when = _der(_last(stamp, 0x02), 0x18)[0]
+    if not re.fullmatch(rb"[0-9]{14}(\.[0-9]+)?Z", when):
+        raise FormatError("the time-stamp names no time in UTC")
+    t = when.decode()
+    when = f"{t[:4]}-{t[4:6]}-{t[6:8]}T{t[8:10]}:{t[10:12]}:{t[12:14]}.{(t[15:-1] + '000')[:3]}Z"
+    check_moment(when)
+    return _der(digest, 0x04)[0], when
+
+
+def day_after(moment):
+    """The same time a day later."""
+    later = datetime.fromisoformat(moment.replace("Z", "+00:00")) + timedelta(days=1)
+    return later.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"

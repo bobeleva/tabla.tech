@@ -14,8 +14,9 @@ in [docs/evidence-model.md](docs/evidence-model.md).
 
 A case can also be kept as a journal: events that are only ever added, each hashed, signed and chained, with
 one root over all of them that a time-stamping authority can stamp. What a recipient gets is one file, which
-shows what was there and when, holds back what is not theirs, and can be checked without this code. The
-format is in [docs/event-format.md](docs/event-format.md).
+shows what was there, holds back what is not theirs and says so, and can be checked without this code. When it
+was there is the sender's word until the root is time-stamped. The format is in
+[docs/event-format.md](docs/event-format.md).
 
 The one deal here, Project Bletchley, is the sample red-flag memo published at
 [rotormachine.com](https://rotormachine.com). Rotormachine, the company in it, is fictional; the method is not.

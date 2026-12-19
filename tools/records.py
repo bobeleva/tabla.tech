@@ -132,48 +132,51 @@ def read(store, folder, changed=None):
         for cid in source["carried_by"]:
             methods.setdefault(cid, set()).add(source["method"])
 
-    with store.command():
+    with store.command():  # stream by stream, so that the times of one journal do not show where another was written
         opening = {k: _plain(case[k], changed) for k in ("target", "zone", "live_snapshot_max_age_days") if k in case}
         examiner = next(a for a in evidence["actors"] if a["id"] == case["examiner"])
         cid, person = store.open_case(_plain(case["title"], changed), body("actor", examiner, "open"), profile=case["profile"],
                                       sample=case["sample"], public=case["public"], stream=home, name=case["id"], **opening)
         ids[case["examiner"]] = person
         store.number(cid, person, case["examiner"])
+        for here in e.AUDIENCE:
+            for kind, records in found.items():
+                for r in records:
+                    if streams[r["id"]] != here or r["id"] == case["examiner"]:
+                        continue
+                    stream, content = streams[r["id"]], body(kind, r, streams[r["id"]])
+                    if kind == "carrier":
+                        path = folder / "data" / r["path"] if "path" in r else None
+                        content.pop("sha256", None)
+                        content.pop("seen", None)
+                        if path is not None and path.is_file():
+                            store.receive(cid, content, path=path, record=ids[r["id"]], stream=stream)
+                            if store.state(cid).records[ids[r["id"]]]["body"]["file"]["sha256"] != r.get("sha256"):
+                                raise e.FormatError(f"{r['id']}: the file no longer hashes to its sha256")
+                        elif r.get("sha256"):
+                            raise e.FormatError(f"{r['id']}: has a sha256, and its file is not in the case")
+                        else:
+                            store.receive(cid, content, seen=_seen(r, methods.get(r["id"], set()), ids, streams, stream),
+                                          record=ids[r["id"]], stream=stream)
+                    elif kind == "custody":
+                        store.append(cid, stream, "custody.event", {"record": ids[r["id"]], "content": content})
+                    else:
+                        item = content.pop("method_item", None)
+                        store.put(cid, kind, content, record=ids[r["id"]], stream=stream, method_item=item)
+                    store.number(cid, ids[r["id"]], r["id"])
+            if here != home:
+                continue
+            for name in INPUTS:
+                if name in data:
+                    shape = "memo_lists" if name == "memo_lists" else "input"
+                    store.put(cid, "input", body("input", {"name": name, "data": data[name]}, home, shape))
+            words = {k: evidence[k] for k in ("vague", "references") if k in evidence}
+            if words:
+                store.put(cid, "input", {"name": "printed_terms", "data": _plain(words, changed)})
+            if "report" in case or "concluded_at" in case:
+                store.put(cid, "report", {k: _plain(case[k], changed) for k in ("report", "concluded_at") if k in case})
         store.append(cid, "log", "import", {"rule": RULE, "from": {
             p.name: ev.sha256_file(p) for p in sorted(folder.glob("*.yaml"))}})
-        for kind, records in found.items():
-            for r in records:
-                if r["id"] == case["examiner"]:
-                    continue
-                stream, content = streams[r["id"]], body(kind, r, streams[r["id"]])
-                if kind == "carrier":
-                    path = folder / "data" / r["path"] if "path" in r else None
-                    content.pop("sha256", None)
-                    content.pop("seen", None)
-                    if path is not None and path.is_file():
-                        store.receive(cid, content, path=path, record=ids[r["id"]], stream=stream)
-                        if store.state(cid).records[ids[r["id"]]]["body"]["file"]["sha256"] != r.get("sha256"):
-                            raise e.FormatError(f"{r['id']}: the file no longer hashes to its sha256")
-                    elif r.get("sha256"):
-                        raise e.FormatError(f"{r['id']}: has a sha256, and its file is not in the case")
-                    else:
-                        store.receive(cid, content, seen=_seen(r, methods.get(r["id"], set()), ids, streams, stream),
-                                      record=ids[r["id"]], stream=stream)
-                elif kind == "custody":
-                    store.append(cid, stream, "custody.event", {"record": ids[r["id"]], "content": content})
-                else:
-                    item = content.pop("method_item", None)
-                    store.put(cid, kind, content, record=ids[r["id"]], stream=stream, method_item=item)
-                store.number(cid, ids[r["id"]], r["id"])
-        for name in INPUTS:
-            if name in data:
-                shape = "memo_lists" if name == "memo_lists" else "input"
-                store.put(cid, "input", body("input", {"name": name, "data": data[name]}, home, shape))
-        words = {k: evidence[k] for k in ("vague", "references") if k in evidence}
-        if words:
-            store.put(cid, "input", {"name": "printed_terms", "data": _plain(words, changed)})
-        if "report" in case or "concluded_at" in case:
-            store.put(cid, "report", {k: _plain(case[k], changed) for k in ("report", "concluded_at") if k in case})
     return cid
 
 
@@ -181,10 +184,10 @@ def _seen(carrier, how, ids, streams, stream):
     """How a carrier we hold no copy of was looked at, from what its record says; what it does not say is
     named as unknown, never guessed."""
     if "seen" in carrier:
-        seen, names = dict(carrier["seen"]), True
+        seen = dict(carrier["seen"])
     else:
         obtained = carrier["obtained"]
-        seen, names = {"held_by": carrier.get("held_by", obtained["from"]), "by": [obtained["by"]]}, True
+        seen = {"held_by": carrier.get("held_by", obtained["from"]), "by": [obtained["by"]]}
         if "at" in obtained:
             seen["at"] = carrier.get("as_of", obtained["at"])
         if len(how) == 1:
@@ -224,7 +227,7 @@ def project(state):
     case = {"id": opening.get("name", state.id), **{k: opening[k] for k in (
         "title", "target", "profile", "sample", "public", "zone", "live_snapshot_max_age_days") if k in opening},
         "examiner": numbers[opening["examiner"]["ref"]]}
-    for rid, record in sorted(live.items(), key=lambda item: item[1]["order"]):
+    for rid, record in sorted(live.items(), key=lambda item: _printed(item[1])):
         content = _back(record["content"], numbers)
         if record["type"] == "report":
             case.update(content)
@@ -249,6 +252,12 @@ def project(state):
     if not evidence["events"]:
         del evidence["events"]
     return {"case": case, "evidence": evidence, **{k: v for k, v in files.items() if v}}
+
+
+def _printed(record):
+    """The order of print: by number, and what has none as it came."""
+    letter, digits = (record["number"] or "")[:1], (record["number"] or "")[1:]
+    return (letter, int(digits) if digits.isdigit() else 0, record["order"])
 
 
 def write(state, folder, store=None):
@@ -280,10 +289,10 @@ def check(store, case):
     if state.case["profile"] != "deal":
         raise e.FormatError("the dispute set reads its manifest and its token from the folder of the case: run tools/check.py there")
     over = {s: {"size": len(ids), "root": e.name(e.root([e.leaf(e.raw(i)) for i in ids]))} for s, ids in state.heads.items()}
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory(dir=store.folder, prefix="check-") as folder:  # the records in clear: they stay in the store
         write(state, Path(folder) / "case", store)
         errors, _, hard, report, notes = case_check.evaluate(Path(folder) / "case")
-    failed = Counter(["schema"] * len(errors) + [re.match(r"[A-Z]\d*", line)[0] for line in hard] + ["rebuilt"] * len(report.failed))
+    failed = Counter(["schema"] * len(errors) + [m[0] if (m := re.match(r"[HD][0-9]+", line)) else "reference" for line in hard] + ["rebuilt"] * len(report.failed))
     store.append(case, "log", "check.run", {"set": state.case["profile"], "over": over, "passed": not failed,
                                             "failed": dict(failed), "notes": len(notes)})
     return not failed, errors + hard + [f"differs: {line}" for line in report.failed], notes

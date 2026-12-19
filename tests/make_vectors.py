@@ -3,6 +3,7 @@
     python tests/make_vectors.py
 """
 
+import hashlib
 import json
 import sys
 import tempfile
@@ -57,6 +58,22 @@ def event(what, salt, body, **more):
             "hex": e.canonical(header).hex(), "id": digest, "signature": e.sign(KEY, digest)}
 
 
+def der(tag, *parts):
+    content = b"".join(parts)
+    length = bytes([len(content)]) if len(content) < 128 else bytes([0x82]) + len(content).to_bytes(2, "big")
+    return bytes([tag]) + length + content
+
+
+def token(point, status=0, kind=e.SIGNED_DATA, what=e.TST_INFO, time=b"20261219110001Z", signers=der(0x30), more=b"", hash_=e.SHA256):
+    """What reads as an RFC 3161 response, signed by nobody: the readers say what it is over and when, and leave
+    the signature to openssl."""
+    oid = lambda text: der(0x06, bytes.fromhex(text))  # noqa: E731
+    stamp = der(0x30, der(0x02, b"\x01"), oid("2a03"), der(0x30, der(0x30, oid(hash_)), der(0x04, hashlib.sha256(e.canonical(point)).digest())),
+                der(0x02, b"\x01"), der(0x18, time) if time else b"")
+    signed = der(0x30, der(0x02, b"\x03"), der(0x31), der(0x30, oid(what), der(0xA0, der(0x04, stamp))), der(0x31, signers))
+    return der(0x30, der(0x30, der(0x02, bytes([status]))), der(0x30, oid(kind), der(0xA0, signed))) + more
+
+
 def files():
     """Whole exports, sound and not: one line of each is where two readers once disagreed, or could."""
     def stamped(lines):
@@ -64,6 +81,20 @@ def files():
             path = Path(folder) / "point"
             path.write_bytes(e.canonical(lines[1]["point"]))
             lines[1]["token"] = e.b64(tsa(Path(folder), path).read_bytes())
+
+    def with_token(**more):
+        return lambda lines: lines[1].update(token=e.b64(token(lines[1]["point"], **more)))
+
+    def endless(lines):
+        whole = token(lines[1]["point"])
+        lines[1]["token"] = e.b64(b"\x30\x80" + whole[4:] + b"\0\0")
+
+    def put_back(f):
+        gone = f.put(1, "use", {"shows": "one"})
+        f.add("conf", "number.assign", {"record": rid(1), "number": "U1"})
+        f.add("conf", "erase", {"events": [gone], "records": [rid(1)], "ground": "the NDA"})
+        f.forget(gone)
+        f.put(1, "use", {"shows": "another"}, prior=gone)
 
     def small(f):
         f.put(1, "act", {"kind": "said", "at": {"on": "2026-12-19"}})
@@ -116,6 +147,8 @@ def files():
             ("a line end in a body, where the schema has a pattern", False, lambda f: f.add("conf", "record.retract", {
                 "record": rid(1) + "\n", "prior": f.put(1, "claim", {}), "reason": "wrong"}), None),
             ("a year in Arabic digits", False, headed(recorded_at="\u0662\u0660\u0662\u0666-12-19T10:30:00.000Z"), None),
+            ("a month and an hour no calendar has", False, headed(recorded_at="2026-00-19T25:30:00.000Z"), None),
+            ("the thirtieth of February", False, headed(recorded_at="2026-02-30T10:30:00.000Z"), None),
             ("a decimal in Arabic digits", False, lambda f: f.put(1, "input", {"data": {"decimal": "\u0661.\u0665"}}), None),
             ("merged, in an event that merges nothing", False, headed(merged={}), None), ("another branch", False, headed(branch="4" * 32), None),
             ("a schema of another version", False, headed(schema=999), None), ("seq is true", False, small, lambda x: x[4]["event"].update(seq=True)),
@@ -123,6 +156,15 @@ def files():
             ("the place under the point is true", False, small, head(place=True)), ("the size of a journal is text", False, small, head(size="3")),
             ("another field in the head of a journal", False, small, head(note="x")), ("another field in an event's line", False, small, line(-1, note="x")),
             ("another field in the point's line", False, small, line(1, note="x")), ("withheld is a number", False, small, line(0, withheld=0)),
+            ("a use erased, with its number, and written again", True, put_back, None),
+            ("what reads as a time-stamp", True, small, with_token()), ("a time-stamp that was refused", False, small, with_token(status=2)),
+            ("a time-stamp nobody signed", False, small, with_token(signers=b"")), ("a time-stamp without a time", False, small, with_token(time=b"")),
+            ("a time-stamp in local time", False, small, with_token(time=b"20261219110001")),
+            ("a time-stamp that is something else signed", False, small, with_token(what="2a864886f70d010701")),
+            ("a time-stamp that is not signed data", False, small, with_token(kind="2a864886f70d010701")),
+            ("a time-stamp over SHA-1", False, small, with_token(hash_="2b0e03021a")),
+            ("a time-stamp with a byte after it", False, small, with_token(more=b"\0")), ("a time-stamp without its length", False, small, endless),
+            ("a point dated more than a day after its time-stamp", False, small, with_token(time=b"20261218105959Z")),
             ("rubbish for a time-stamp", False, small, line(1, token="AAAA")), ("a salt without its content", False, small, lambda x: x[-1].pop("body")),
             ("a point that names one before it, and is the first", False, small, lambda x: x[1]["point"].update(prev="sha256:" + "0" * 64))):
         f = Forge()

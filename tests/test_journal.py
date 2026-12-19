@@ -11,6 +11,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -264,6 +265,10 @@ def test_a_lost_key_signs_nothing_more(store, case, tmp_path):
     second = store.add_key(case, "laptop", "person", person)
     store.append(case, "conf", "record.put", {"record": rid(5), "type": "request", "content": {"area": "Code"}}, key=second)
     written = list(store.state(case).events.values())[-1][0]["recorded_at"]
+    with pytest.raises(RuleError, match="add the new key first"):
+        with store.command():
+            for key in (second, store.key):
+                store.append(case, "open", "key.revoke", {"key": e.key_id(e.spki(key.public_key())), "from": written, "reason": "x"})
     store.append(case, "open", "key.revoke", {"key": e.key_id(e.spki(second.public_key())), "from": written, "reason": "left in a taxi"})
     with pytest.raises(RuleError, match="after its key was revoked"):
         store.append(case, "conf", "record.put", {"record": rid(6), "type": "request", "content": {"area": "Tests"}}, key=second)
@@ -369,7 +374,16 @@ def test_another_history_is_found_against_the_earlier_file(tmp_path):
     f.streams = {k: list(v) for k, v in keep.items()}
     second = history("2.jsonl", "It is not safe")
     assert journal.verify(second)[2] == []
-    assert "not the same journal" in " ".join(journal.verify(second, earlier=first)[2])
+    wrong = " ".join(journal.verify(second, earlier=first)[2])
+    assert "not the same journal" in wrong and "of two histories" in wrong
+
+
+def test_a_journal_that_was_not_compared_is_said(store, case, tmp_path):
+    store.put(case, "request", {"area": "Code"})
+    store.export(case, "expert", tmp_path / "1.jsonl", opened={"conf": "the order of 1 December"})
+    store.export(case, "expert", tmp_path / "2.jsonl")
+    _, _, errors, notes = journal.verify(tmp_path / "2.jsonl", earlier=tmp_path / "1.jsonl")
+    assert not errors and any(line.startswith("conf: ") and "was not compared" in line for line in notes)
 
 
 # Erasure.
@@ -426,13 +440,129 @@ def test_erased_content_is_gone_and_the_journal_holds(store, case, tmp_path):
     assert not records.check(again, case)[0]  # a use that cites what is gone is said to, and nothing crashes
 
 
-def test_what_a_crash_left_behind_is_removed(store, case, tmp_path):
-    for name in ("ab/" + "ab" * 32, "0011223344556677.part"):
-        path = store.folder / "objects" / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("Jane Doe")
+def test_files_no_event_names_are_said_and_not_removed(store, case, tmp_path):
+    (tmp_path / "x").write_text("evidence")
+    kept = store.receive(case, {"name": "x"}, path=tmp_path / "x")
+    before = {p for p in (store.folder / "objects").rglob("*") if p.is_file()}
+    stray = store.folder / "objects" / "ab" / ("ab" * 32)
+    stray.parent.mkdir(exist_ok=True)
+    stray.write_text("left by a crash")
+    again = journal.Store(store.folder)
+    assert again.strays() == [f"objects/ab/{'ab' * 32}"] and stray.exists()
+    left = again.erase(case, [kept], "the NDA")
+    assert any("no event names these files" in line for line in left) and stray.exists()
+    assert not any(p.exists() for p in before)
+
+
+def test_an_older_or_missing_journal_costs_no_file(store, case, tmp_path):
+    store.hold(case, "a dispute")
+    store.close()
+    old = (store.folder / "journal.sqlite").read_bytes()
+    today = journal.Store(store.folder)
+    (tmp_path / "x").write_text("evidence")
+    today.receive(case, {"name": "x"}, path=tmp_path / "x")
+    today.close()
+    new = (store.folder / "journal.sqlite").read_bytes()
+    kept, = [p for p in (store.folder / "objects").rglob("*") if p.is_file()]
+    (store.folder / "journal.sqlite").write_bytes(old)
+    journal.Store(store.folder).close()
+    for bad in (b"", None):
+        (store.folder / "journal.sqlite").write_bytes(bad) if bad is not None else (store.folder / "journal.sqlite").unlink()
+        for side in ("-wal", "-shm"):
+            (store.folder / f"journal.sqlite{side}").unlink(missing_ok=True)
+        with pytest.raises(RuleError, match="put journal.sqlite back"):
+            journal.Store(store.folder)
+    assert kept.read_text() == "evidence"
+    (store.folder / "journal.sqlite").write_bytes(new)
+
+
+def test_an_erasure_that_was_cut_short_is_finished(store, case, tmp_path, monkeypatch):
+    (tmp_path / "x").write_text("Jane Doe")
+    kept = store.receive(case, {"name": "x"}, path=tmp_path / "x")
+    (tmp_path / "x").unlink()
+    with monkeypatch.context() as patch:
+        patch.setattr(journal.Store, "destroy", lambda self: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            store.erase(case, [kept], "the NDA")
+    assert everywhere(store.folder)
+    store.close()
     journal.Store(store.folder).close()
     assert not everywhere(store.folder)
+
+
+def test_a_refused_receipt_leaves_no_copy(store, case, tmp_path):
+    (tmp_path / "x").write_text("x")
+    with pytest.raises(RuleError):
+        store.receive(case, {"name": "x", "held_by": {"ref": rid(9)}}, path=tmp_path / "x")
+    assert store.strays() == []
+
+
+@needs_node
+def test_a_record_of_an_imported_case_is_erased(tmp_path):
+    store = journal.Store(tmp_path / "store")
+    case = records.read(store, BLETCHLEY)
+    added = store.put(case, "request", {"area": "Later"})
+    assert store.erase(case, [added], "a slip") == []
+    kinds = {h["kind"]: b for h, b in store.state(case).events.values()}
+    assert kinds["import"]  # it did not bring that record, and says where the others came from
+    quote = next(r for r, x in store.state(case).records.items() if x["number"] == "X17")
+    left = store.erase(case, [quote], "the NDA")
+    assert "name what was erased" in left[0] and "U" in left[0]
+    assert [h["stream"] for h, b in store.state(case).events.values() if h["kind"] == "erase"][-1] == "log"
+    passed, errors, _ = records.check(store, case)
+    assert not passed and any("X17 does not exist" in line for line in errors)
+    assert list(store.state(case).events.values())[-1][1]["failed"] == {"reference": len(errors)}
+    for who in ("team", "client"):
+        store.export(case, who, tmp_path / f"{who}.jsonl")
+        both(tmp_path / f"{who}.jsonl")
+
+
+def test_an_erasure_names_proposals_and_access_too(store, case):
+    person = store.put(case, "actor", {"name": "Jane Doe"}, stream="pd")
+    model = store.put(case, "actor", {"name": "A model", "kind": "model"})
+    models = store.add_key(case, "models", "orchestrator")
+    store.append(case, "pd", "ai.propose", {"record": rid(7), "type": "claim", "content": {"by": {"ref": person}, "text": "Jane said so"},
+                 "model": {"ref": model}, "prompt": "sha256:" + "1" * 64, "input": "sha256:" + "2" * 64}, key=models)
+    left = store.erase(case, [person], "a request under the GDPR")
+    assert left == ["these name what was erased; see whether they repeat it: ai.propose (pd 1)"]
+
+
+def test_reading_does_not_wait_for_a_writer(store, case):
+    writer = journal.Store(store.folder)
+    writer.db.execute("BEGIN IMMEDIATE")
+    try:
+        assert journal.Store(store.folder).state(case).case["title"] == "A small deal"
+    finally:
+        writer.db.execute("ROLLBACK")
+
+
+def test_verifying_needs_nothing_of_the_system_it_runs_on(tmp_path):
+    path = Forge().write(tmp_path / "pack.jsonl")
+    code = f"import sys; sys.modules['fcntl'] = None; sys.path.insert(0, {str(ROOT / 'tools')!r}); import journal; sys.exit(journal.main(['verify', {str(path)!r}]))"
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True).returncode == 0
+
+
+def test_times_in_one_journal_do_not_count_the_events_of_another(tmp_path):
+    store = journal.Store(tmp_path / "store")
+    case = records.read(store, BLETCHLEY)
+    store.export(case, "client", tmp_path / "pack.jsonl")
+    state = journal.verify(tmp_path / "pack.jsonl")[0]
+    times = [datetime.fromisoformat(h["recorded_at"]) for h, _ in state.events.values()]
+    gaps = [round((b - a).total_seconds() * 1000) for a, b in zip(times, times[1:])]
+    assert all(1 <= g <= 9 for g in gaps) and len(set(gaps)) > 5
+    assert {h["clock"] for h, _ in state.events.values()} == {"device"}
+
+
+def test_a_stamped_point_outlives_a_correction_that_is_explained(store, case, tmp_path):
+    store.put(case, "request", {"area": "Cod"}, record=rid(5))
+    point = store.point()
+    store.put(case, "request", {"area": "Code"}, record=rid(5))
+    with pytest.raises(RuleError, match="gives no reason"):
+        store.export(case, "client", tmp_path / "1.jsonl", at=point["seq"])
+    store.explain(case, store.state(case).records[rid(5)]["event"], "a slip of the pen")
+    store.export(case, "client", tmp_path / "1.jsonl", at=point["seq"])
+    store.export(case, "client", tmp_path / "2.jsonl")
+    assert journal.verify(tmp_path / "2.jsonl", earlier=tmp_path / "1.jsonl")[2] == []
 
 
 # A file from elsewhere names what we write.
@@ -469,7 +599,16 @@ def unknown_key(f):
     f.add("conf", "record.put", {"record": rid(1), "type": "request", "content": {}}, key=e.new_key())
 
 
+def another(f):
+    f.add("open", "key.add", Forge.key_body(e.new_key(), "person", actor={"ref": forge.ME}))
+
+
+def last_key(f):
+    f.add("open", "key.revoke", {"key": e.key_id(e.spki(f.key.public_key())), "from": "2026-12-19T10:00:00.003Z", "reason": "lost"})
+
+
 def revoked_key(f):
+    another(f)
     f.add("open", "key.revoke", {"key": e.key_id(e.spki(f.key.public_key())), "from": "2026-12-19T10:00:00.003Z", "reason": "lost"})
     f.put(1, "request", {})
 
@@ -706,7 +845,51 @@ def revokes_twice(f):
         f.add("open", "key.revoke", {"key": e.key_id(e.spki(own.public_key())), "from": when, "reason": "lost"})
 
 
+def shown_line(f, key=None, at=None, kind="record.put", body=None):
+    """An event made to be shown, and never recorded."""
+    other = Forge()
+    other.key, other.streams = key or f.key, {"pd": []}
+    other.add("pd", kind, body or {"record": rid(1), "type": "actor", "content": {"name": "x"}}, at=at or "2026-12-19T10:00:00.004Z")
+    f.clock += 9
+    return other.streams["pd"][0]
+
+
+def shows_one_older_than_the_case(f):
+    f.show("conf", shown_line(f, at="2019-01-01T00:00:00.000Z"))
+
+
+def shows_one_its_key_could_not_sign(f):
+    models = e.new_key()
+    f.add("open", "key.add", Forge.key_body(models, "orchestrator"))
+    f.show("conf", shown_line(f, key=models, at="2026-12-19T10:00:00.006Z"))
+
+
+def shows_one_from_before_its_key(f):
+    second = e.new_key()
+    f.clock += 50
+    f.add("open", "key.add", Forge.key_body(second, "person", actor={"ref": forge.ME}))
+    f.show("conf", shown_line(f, key=second))
+
+
+def shows_one_that_cannot_lie_there(f):
+    f.show("conf", shown_line(f, kind="check.run", body={"set": "deal", "over": {"open": {"size": 1, "root": "sha256:" + "0" * 64}}, "passed": True, "failed": {}, "notes": 0}))
+
+
+def one_reason_for_two(f):
+    for n in (1, 2):
+        first = f.put(n, "excerpt", {"text": "yes"})
+        f.put(n, "excerpt", {"text": "no"}, prior=first, reason={"stream": "lpp-lit"})
+    gone = f.add("lpp-lit", "reason", {"of": "sha256:" + "0" * 64, "text": "x"})
+    f.add("lpp-lit", "erase", {"events": [gone], "records": [], "ground": "the NDA"})
+    f.forget(gone)
+
+
+def check_of_no_such_stream(f):
+    ran(f, over={"nonsense": {"size": 1, "root": "sha256:" + "0" * 64}})
+
+
 def revokes_tomorrow(f):
+    another(f)
     f.add("open", "key.revoke", {"key": e.key_id(e.spki(f.key.public_key())), "from": "2026-12-20T10:00:00.005Z", "reason": "to be lost"})
 
 
@@ -732,7 +915,10 @@ def breaks_the_chain(f):
     (after_its_point, "dated after the point"), (erases_under_a_hold_elsewhere, "under a hold"), (releases_a_hold_of_another_stream, "in this stream"),
     (erases_what_stays, "its content is here"), (erases_what_never_was, "of which something is"), (reason_nowhere, "its reason lies in lpp-lit, and it does not"),
     (model_adds_a_person, "not signed by a key of orchestrator"), (key_adds_itself, "key was never added"), (revokes_twice, "is revoked already"),
-    (revokes_tomorrow, "has not come"), (breaks_the_chain, "prev is not the event before it")])
+    (revokes_tomorrow, "has not come"), (last_key, "no other key of a person"), (shows_one_older_than_the_case, "older than the case"),
+    (shows_one_its_key_could_not_sign, "not signed by a key of orchestrator"), (shows_one_from_before_its_key, "never added before"),
+    (shows_one_that_cannot_lie_there, "cannot lie there"), (one_reason_for_two, "its reason lies in lpp-lit, and it does not"),
+    (check_of_no_such_stream, "nonsense"), (breaks_the_chain, "prev is not the event before it")])
 def test_both_refuse(tmp_path, make, wrong):
     f = Forge()
     make(f)
@@ -895,9 +1081,9 @@ def test_a_deal_from_request_to_the_end(tmp_path):
     (stamping / "point.json").write_bytes(e.canonical(point))
     token = tsa(stamping, stamping / "point.json")
     if token is not None:
-        store.stamp(point["seq"], token.read_bytes())
+        store.stamp(point["seq"], token.read_bytes(), stamping / "tsa.crt")
         with pytest.raises(sqlite3.IntegrityError):
-            store.stamp(point["seq"], token.read_bytes())
+            store.stamp(point["seq"], token.read_bytes(), stamping / "tsa.crt")
     store.export(case, "client", tmp_path / "report.jsonl", at=point["seq"])
     both(tmp_path / "report.jsonl")
     if token is not None:
@@ -908,7 +1094,9 @@ def test_a_deal_from_request_to_the_end(tmp_path):
         tsa(stamping / "other", stamping / "other" / "x")
         assert "does not verify" in " ".join(journal.verify(tmp_path / "report.jsonl", stamping / "other" / "tsa.crt")[2])
         with pytest.raises(RuleError, match="not over this point"):
-            store.stamp(store.point()["seq"], (stamping / "manifest.tsr").read_bytes())
+            store.stamp(store.point()["seq"], (stamping / "manifest.tsr").read_bytes(), stamping / "tsa.crt")
+        with pytest.raises(RuleError, match="does not verify against"):
+            store.stamp(point["seq"], token.read_bytes(), stamping / "other" / "tsa.crt")
     # The report can be rebuilt from the file alone.
     records.write(journal.verify(tmp_path / "report.jsonl")[0], tmp_path / "rebuilt")
     assert "rotated" not in (tmp_path / "rebuilt" / "findings.yaml").read_text()
@@ -979,7 +1167,8 @@ def test_whatever_was_written_is_read_again(tmp_path, seed, monkeypatch):
                          lambda: store.receive(case, {"name": "file"}, path=tmp_path / "file", stream=chance.choice(streams)),
                          lambda: store.number(case, standing()[0], f"{chance.choice('PRCETXKFUV')}{chance.randint(1, 30)}"),
                          lambda: holds.append(store.append(case, chance.choice(streams), "hold.set", {"ground": "a dispute"})),
-                         lambda: store.release(case, holds.pop(), "settled"), lambda: store.erase(case, [standing()[0]], "the NDA"),
+                         lambda: store.release(case, holds.pop(), "settled"),
+                         lambda: store.explain(case, standing()[1]["event"], "a slip"), lambda: store.erase(case, [standing()[0]], "the NDA"),
                          lambda: store.export(case, "client", tmp_path / f"{chance.random()}.jsonl", at=chance.choice([None, 0, 1]))]
     for n in range(120):
         try:

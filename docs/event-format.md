@@ -38,7 +38,7 @@ The header has exactly these fields; `prev` is there from `seq` 1 on, and only t
 | `kind` | section 6 | `"record.put"` |
 | `author` | the id of the key that signs | `"sha256:…"` |
 | `recorded_at` | when it was written: UTC, milliseconds; later than any event of the case before it | `"2026-12-19T10:58:03.605Z"` |
-| `clock` | where that time came from; `held`, when the clock stood at or before the last event and a millisecond was added to that | `"device"` |
+| `clock` | where the time of the command came from; `held`, when the clock stood far behind the last event and the time was carried on from that | `"device"` |
 | `core` | the hash of the build that wrote it | `"sha256:…"` |
 | `schema` | the version of the body's schema for this kind | `1` |
 | `body` | the commitment to the body | `"sha256:…"` |
@@ -48,6 +48,11 @@ Why something was changed, and every judgement, lives in a body and never in a h
 **A case has one order**, whatever journals its events lie in: that of `recorded_at`, which grows with every
 event. Each event is allowed by the ones before it in that order: a hold in one journal forbids an erasure in
 another. A reader who was given some of the journals puts them together in the same order.
+
+The events of one command follow its first by steps of one to nine milliseconds, drawn at random, and an import
+writes journal by journal. Otherwise the gaps in one journal would count the events of another. A command that
+goes back and forth between streams can still leave a gap wider than nine, and whoever reads one of them then
+knows that something was written in between, not what or where.
 
 ## 2. Bytes
 
@@ -100,7 +105,7 @@ Trees follow RFC 9162, section 2.1, to the letter: a leaf is SHA-256(0x00 ‖ da
 right). The data of a leaf are the 32 bytes of an event's id, or the 32 bytes of a head.
 
 A file in the store is named HMAC-SHA-256(the case's file key, sha256 of the file). Its plain sha256 stands
-only in the body of the event that took it in.
+only in bodies: of the event that took it in, and of those that checked it since. They are erased with it.
 
 ## 4. Keys and signatures
 
@@ -109,7 +114,9 @@ ES256 over the 32 bytes of the id; the signature is kept as 64 bytes R ‖ S (RF
 
 - The first event of a case is `case.create`, in the open stream. The key that signed it is declared by the
   first `key.add`, which it signs too. Every other event is signed by a key added before it.
-- `key.revoke` names the moment the key was lost. From the revocation on, the key signs nothing. What it signed
+- `key.revoke` names the moment the key was lost. The last key of a person is never revoked, because nobody could
+  write to the case again: first add the new key, then revoke the old one. From the revocation on, the key
+  signs nothing. What it signed
   between the loss and the revocation stays, since nobody can say whose hand it was, and a reader is told:
   take its word only where a later event of another key repeats it.
 - A key is held by a person, by the orchestrator or by the core. The orchestrator signs what a model proposes,
@@ -140,7 +147,8 @@ stream). An export is made for one recipient and takes only the streams that rec
 | `log` | who was given what, what was checked, what was imported | yes | no | no | no | no | decision |
 
 In a deal the client is the buyer and the other side is the seller. "Decision" means: never by default, and
-when it is given, the `export` says on what ground. `view-only`, `clean-team` and `buyer-draft` are for deals. **No lawyer has
+when it is given, the `export` says on what ground. `view-only`, `clean-team` and `buyer-draft` are for deals.
+**No lawyer has
 checked this table yet**; until one has, every cell is a proposal.
 
 **The rule of references.** A record may name another that every reader of its own stream can read. When it
@@ -158,7 +166,8 @@ how many events the closed journals hold, and the hashes of files it could guess
 
 **Opening an event.** `declassify`, in a stream with more readers, carries the header, the signature, the salt
 and the body of the closed event. What its reader can check: the content is what the header committed to, the
-shape is right, and a key of this case signed it. A record it names is seen as from its own stream, and the
+shape is right, it could lie where it says it lies, and a key of this case signed it that was there at that time
+and may sign such events. A record it names is seen as from its own stream, and the
 export lists it as withheld. What its reader cannot check without the closed journal: that the event lies in
 it, and when it was written. A sender who holds the keys could sign one today and date it back. Where that
 matters, someone who may read that journal has to look: a reader who has it refuses an event it does not hold.
@@ -206,7 +215,9 @@ case has more than one copy. They are not written yet, and a reader refuses them
   the disposition of a use; when a record is withdrawn; and when the version it replaces has already been
   given out in an export. Elsewhere it is welcome and not asked for. `reason` is text when every reader of the
   record may read it, otherwise `{"stream": "lpp-lit"}`, and the text lies in a `reason` event there, which
-  names this event. That an export came before can be seen only by someone who reads `log`; a recipient sees
+  names this event. A `reason` may also be given later, in the stream of the event it explains. Once a reason
+  in a stream was erased, a reader of it can no longer tell which event it belonged to, and lets one claim of
+  a reason there pass for each. That an export came before can be seen only by someone who reads `log`; a recipient sees
   it by comparing two files (section 7).
 - What happened to a carrier is not rewritten; another event is added.
 
@@ -227,12 +238,15 @@ many events they hold, nor whether anything was written since the last one; it d
 ```
 python tools/journal.py point STORE > point.json
 openssl ts -query -data point.json -sha256 -cert -out point.tsq
-python tools/journal.py point STORE --token answer.tsr --at 12
-openssl ts -verify -data point.json -in answer.tsr -CAfile authority.pem
+python tools/journal.py point STORE --token answer.tsr --ca authority.pem --at 12
 ```
 
 The point goes to the authority and its answer comes back later, when there may be newer points: `--at` is the
-`seq` of the one that was sent. `export --at` then makes a file at that point, with its token.
+`seq` of the one that was sent. The store keeps a token only once openssl has verified it, because a point takes
+one, and for good. `export --at` then makes a file at that point, with its token.
+
+A token is read as strict DER: granted, signed by somebody, a TSTInfo over SHA-256 with its time in UTC. A
+point dated more than a day after its own token is refused: its clock was wrong.
 
 `recorded_at` is what the writer's clock said. Only the token proves that an event existed by a certain time,
 and only if the authority is one the reader trusts for a reason outside the file. A certificate that comes
@@ -257,7 +271,7 @@ point; the rules of sections 1 and 4 to 6, event by event in the order of the ca
 and `withheld`; that the deployment is the one the case names as its home. Words from the file are printed so
 that they cannot pass for the reader's own.
 
-Three things no reader can tell from the file, and each is said in its notes:
+Three things no reader can tell from the file, and the notes of both say so:
 
 - **Whose key it is.** Compare the key of the deployment with what the sender said by another way. Somebody else
   can cut a file short and seal it with a key of their own, and then only the home of the case is wrong.
@@ -265,13 +279,16 @@ Three things no reader can tell from the file, and each is said in its notes:
   The second reader only sees that the token is over this point.
 - **Whether it is the only history.** The leaves under a point are opaque, so a sender could keep two journals of
   one case and show each to somebody else, under one point and one token. A file cannot show that. Two files
-  can: `journal.py verify NEW --earlier OLD` finds every journal of the old file in the new one, in place, and every
-  replaced version with its reason. Two recipients who suspect it compare the roots of the journals they share.
+  can: `journal.py verify NEW --earlier OLD` finds the journals of the old file in the new one, in place, with a
+  reason for every version replaced, sees that the two points follow each other, and names the journals it
+  had nothing to compare with. Two recipients who suspect it compare the roots of the journals they share.
 
 Nothing says that a file is the latest. It says its point, and the sender says whether there is a later one.
+The number of a point does show how many the deployment has made, and every export makes one.
 
-An old point cannot be exported once something under it was erased, or replaced without a reason: the file
-would give out what is gone, or what nobody has explained.
+An old point cannot be exported once something under it was erased: the file would give out what is gone. Nor
+once something under it was replaced without a reason; a `reason` given since will do. So a correction made
+while a point is away for its time-stamp is explained, and an erasure takes a new point and a new time-stamp.
 
 ## 8. Time inside a record
 
@@ -290,10 +307,15 @@ Without its salt a commitment cannot be tested against a guess.
 
 Content is rarely in one place. To erase a record the store takes every version of it, what happened to it as
 a carrier, the reasons of its changes wherever they lie, what models proposed for it, accepted or not, the
-events in which it was opened to others, and the hashes of the files it was imported from. An `erase` is
-written in each journal that held any of it. Records that name it may quote it: the store lists them, and a
-person looks. Then the files no event names are removed and the log of the database is folded away; the same is done
-whenever a store is opened, for what a crash left behind.
+events in which it was opened to others, and, if an import brought it, the hashes of the files it came from. An
+`erase` is written in each journal that held any of it, `log` among them. Other events that name it may
+quote it: the store lists them, proposals and `access` too, and a person looks.
+
+Then the copies of the erased files are removed and the log of the database is folded away. What is to go is
+written down with the `erase`, so an erasure that was cut short is finished when the store is next opened.
+Nothing else is ever removed. A file no event names may be the trace of a crash, and may be evidence whose
+journal was put back from an older copy: the store names it and leaves it to a person, and it does not open
+at all when the files of a case are there and the journal is empty or gone.
 
 - An event whose body is missing and that no `erase` names is a fault.
 - An event an `erase` names, with its body still in the file, is a fault as well.
@@ -341,6 +363,16 @@ Found on the same day, before anything was kept in the format:
 | a file is checked by itself | two histories fit under one point | `--earlier`, and the limit is named |
 | shapes of bodies only | the two readers disagreed on thirteen files | shapes for every line, and the thirteen are vectors |
 
+And on a second pass, over the answers to the first:
+
+| It was | What happened | Now |
+| --- | --- | --- |
+| only exports, checks and imports lie in `log` | nothing of an imported case could be erased | `erase` lies wherever the content was |
+| what no event names is removed at opening | an older copy of the journal, put back, cost the evidence taken in since, hold or no hold | only an erasure removes, and only what it named |
+| a busy clock adds one millisecond | the gaps told the client of every closed event | random steps, and an import writes journal by journal |
+| a token is whatever is over the point | one reader took tokens nobody had signed | one strict reading in both, and the store asks openssl first |
+| any key may be revoked | revoking the only one closed the case for good | the last key of a person stays |
+
 ## Not done in this stage
 
 - Encryption of bodies in the store and the recovery of the case key by two holders of three. Until then the
@@ -350,5 +382,7 @@ Found on the same day, before anything was kept in the format:
 - Evidence records by RFC 4998 and the renewal of time-stamps; the point in the C2SP checkpoint format.
 - The dispute set still reads its manifest and token from the folder of the case, not from a point, so a dispute
   is checked in its folder and `journal.py check` refuses it.
+- Nothing stops a clock that ran ahead: every later event is dated after it. A time-stamp shows it, for a point
+  dated more than a day after its token is refused.
 - A `merged` field, other branches and the kinds that come with them are refused, not skipped.
 - PostgreSQL. The store is SQLite.

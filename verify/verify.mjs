@@ -124,6 +124,8 @@ const nested = (stream, target) => READERS.every((who) => reads(who, stream) !==
 
 const NEVER_ERASED = ["case.create", "key.add", "key.revoke", "number.assign", "export", "check.run", "hold.set", "hold.release", "erase", "case.conclude"];
 const LETTER = { actor: /^P/, request: /^R/, carrier: /^C/, source: /^E/, act: /^T/, excerpt: /^X/, claim: /^K/, finding: /^[A-JL-Z]/, use: /^U/, custody: /^V/ };
+const liesIn = (kind, stream) => (!["case.create", "key.add", "key.revoke"].includes(kind) || stream === "open") &&
+  (kind === "erase" || ["import", "check.run", "export"].includes(kind) === (stream === "log"));
 const SIGNS = { person: (kind) => kind !== "ai.propose", orchestrator: (kind) => ["ai.propose", "access"].includes(kind),
   core: (kind) => ["check.run", "export", "import", "access", "number.assign"].includes(kind) };
 
@@ -164,6 +166,7 @@ const KEYWORDS = {
   minLength: (v, n) => typeof v !== "string" || [...v].length >= n,
   minimum: (v, n) => typeof v !== "number" || v >= n,
   required: (v, keys) => !isObject(v) || keys.every((k) => Object.hasOwn(v, k)),
+  propertyNames: (v, p, _, file) => !isObject(v) || Object.keys(v).every((k) => fits(k, p, file)),
   minProperties: (v, n) => !isObject(v) || Object.keys(v).length >= n,
   dependentRequired: (v, d) => !isObject(v) || Object.entries(d).every(([k, need]) => !Object.hasOwn(v, k) || need.every((x) => Object.hasOwn(v, x))),
   properties: (v, p, _, file) => !isObject(v) || Object.keys(p).every((k) => !Object.hasOwn(v, k) || fits(v[k], p[k], file)),
@@ -187,30 +190,42 @@ const shaped = (value, name, where) => {
   if (!fits(value, { $ref: `journal.schema.json#/$defs/${name}` }, "journal.schema.json")) refuse(`${where}: not the shape of ${name}`);
 };
 
-// What an RFC 3161 response is over: down the DER to the TSTInfo, by its place and not by search.
+const moment = (s) => { const t = new Date(s); if (Number.isNaN(+t) || t.toISOString() !== s) refuse(`the calendar has no ${s}`); return +t; };
 
-function imprint(der) {
-  const at = (buffer, tag) => {
-    if (buffer.length < 2 || (tag !== undefined && buffer[0] !== tag)) refuse("not an RFC 3161 response");
-    let length = buffer[1], start = 2;
+// What an RFC 3161 response is over, and its time: down the DER by the place of each part, and not by search.
+
+function stamped(token) {
+  const bad = () => refuse("not an RFC 3161 response in DER, granted and signed");
+  const take = (data, tag) => {
+    if (data.length < 2 || data[0] !== tag || data[1] === 0x80 || data[1] === 0xff) bad();
+    let length = data[1], start = 2;
     if (length > 127) {
       start += length & 127;
-      if (start > 6 || start > buffer.length) refuse("not an RFC 3161 response");
-      length = buffer.readUIntBE(2, start - 2);
+      if (start > 6 || start > data.length) bad();
+      length = data.readUIntBE(2, start - 2);
     }
-    if (start + length > buffer.length) refuse("not an RFC 3161 response");
-    return { in: buffer.subarray(start, start + length), next: buffer.subarray(start + length) };
+    if (start + length > data.length) bad();
+    return [data.subarray(start, start + length), data.subarray(start + length)];
   };
-  const response = at(der, 0x30);
-  if (response.next.length) refuse("not an RFC 3161 response");
-  const content = at(at(response.in, 0x30).next, 0x30).in;             // after the status: ContentInfo
-  const signed = at(at(at(content, 0x06).next, 0xa0).in, 0x30).in;     // SignedData
-  const info = at(at(at(signed, 0x02).next, 0x31).next, 0x30).in;      // after the version and the digests: what is signed
-  const stamp = at(at(at(at(info, 0x06).next, 0xa0).in, 0x04).in, 0x30).in;
-  const over = at(at(at(stamp, 0x02).next, 0x06).next, 0x30).in;       // after the version and the policy: the imprint
-  const how = at(over, 0x30);
-  if (at(how.in, 0x06).in.toString("hex") !== "608648016503040201") refuse("the time-stamp is not over SHA-256");
-  return at(how.next, 0x04).in;
+  const past = (data, ...tags) => tags.reduce((rest, tag) => take(rest, tag)[1], data);
+  const hex = (b) => b.toString("hex");
+  const [response, more] = take(token, 0x30);
+  const [status, content] = take(response, 0x30);
+  if (more.length || !["00", "01"].includes(hex(take(status, 0x02)[0]))) bad();
+  const [outer, after] = take(content, 0x30);
+  const [kind, wrapped] = take(outer, 0x06);
+  let [info, parts] = take(past(take(take(wrapped, 0xa0)[0], 0x30)[0], 0x02, 0x31), 0x30);
+  while (parts.length && (parts[0] === 0xa0 || parts[0] === 0xa1)) parts = take(parts, parts[0])[1];
+  const [signers, end] = take(parts, 0x31);
+  const [what, inner] = take(info, 0x06);
+  if (after.length || end.length || !signers.length || hex(kind) !== "2a864886f70d010702" || hex(what) !== "2a864886f70d0109100104") bad();
+  const [over, rest] = take(past(take(take(take(inner, 0xa0)[0], 0x04)[0], 0x30)[0], 0x02, 0x06), 0x30);
+  const [how, digest] = take(over, 0x30);
+  if (hex(take(how, 0x06)[0]) !== "608648016503040201") refuse("the time-stamp is not over SHA-256");
+  const time = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)(?:\.(\d+))?Z$/.exec(take(past(rest, 0x02), 0x18)[0].toString("latin1"));
+  if (!time) bad();
+  const [, y, m, d, hh, mm, ss, part = ""] = time;
+  return { digest: take(digest, 0x04)[0], when: `${y}-${m}-${d}T${hh}:${mm}:${ss}.${`${part}000`.slice(0, 3)}Z` };
 }
 
 // A file.
@@ -230,10 +245,15 @@ export function verifyFile(bytes) {
   const home = keyOf(pack.deployment.spki), point = pointed.point;
   const before = bytes.subarray(0, ends[ends.length - 2] + 1);
   say(last.seal.key === home.id && holds(home.key, named(labelled("pack", before)), last.seal), "the seal of the file does not hold");
+  moment(point.at);
   say(point.deployment === pack.deployment.id, "the point is of another deployment");
   say("prev" in point === point.seq > 0, "the point names the one before it from 1 on, and only then");
   say(pointed.signature.key === home.id && holds(home.key, named(labelled("point", write(point))), pointed.signature), "the signature of the point does not hold");
-  if ("token" in pointed) say(imprint(base(pointed.token)).equals(sha(write(point))), "the time-stamp is not over this point");
+  const stamp = "token" in pointed ? stamped(base(pointed.token)) : undefined;
+  if (stamp) {
+    say(stamp.digest.equals(sha(write(point))), "the time-stamp is not over this point");
+    say(moment(point.at) <= moment(stamp.when) + 86400000, "the point is dated more than a day after its own time-stamp");
+  }
   for (const s of pack.streams) say(reads(pack.recipient, s) !== "n", `${s} is never given to ${pack.recipient}`);
   const absent = Object.keys(READS).filter((s) => reads(pack.recipient, s) === "y" && !pack.streams.includes(s));
   say(same(absent, pack.absent), "the file does not say which of this recipient's journals it leaves out");
@@ -248,6 +268,7 @@ export function verifyFile(bytes) {
       const line = lines[at + 1 + i], where = `${stream} ${i}`;
       shaped(line, "pack.event", where);
       const h = line.event, id = eventId(h);
+      moment(h.recorded_at);
       if (h.case !== pack.case || h.stream !== stream || h.seq !== i) refuse(`${where}: an event of another journal, or out of its place`);
       say(i === 0 || h.prev === ids[i - 1], `${where}: the chain is broken`);
       say(h.recorded_at <= point.at, `${where}: is dated after the point it lies under`);
@@ -281,8 +302,7 @@ export function verifyFile(bytes) {
     say(h.recorded_at > clock, `${where}: recorded_at does not grow`);
     clock = h.recorded_at;
     say((kind === "case.create") === (stream === "open" && h.seq === 0) && (!first || kind === "case.create"), `${where}: a case is opened by its first open event, and only by it`);
-    say(!["case.create", "key.add", "key.revoke"].includes(kind) || stream === "open", `${where}: ${kind} does not lie in ${stream}`);
-    say(["import", "check.run", "export"].includes(kind) === (stream === "log"), `${where}: ${kind} does not lie in ${stream}`);
+    say(liesIn(kind, stream), `${where}: ${kind} does not lie in ${stream}`);
     const ids = lists.get(stream) ?? lists.set(stream, []).get(stream);
     say(h.seq === ids.length, `${where}: out of its place in the order of times`);
     if (!body) say(!NEVER_ERASED.includes(kind), `${where}: a ${kind} is never erased`);
@@ -301,13 +321,14 @@ export function verifyFile(bytes) {
       const { key, id: name } = keyOf(body.spki);
       say(!keys.has(name), `${where}: the key is there already`);
       if (!keys.size) say(name === h.author && name === opening.h.author && body.holder === "person", `${where}: the first key declared is the one that opened the case, and a person holds it`);
-      if (!keys.has(name)) keys.set(name, { key, holder: body.holder });
+      if (!keys.has(name)) keys.set(name, { key, holder: body.holder, added: h.recorded_at });
       if (declares) for (const x of [opening, one]) say(x.signature.key === name && holds(key, x.id, x.signature), `${x.where}: the signature does not hold`);
     }
     if (kind === "key.revoke" && body) {
       const key = keys.get(body.key);
       say(key && !key.revoked, `${where}: revokes a key that was never added, or is revoked already`);
       say(body.from <= h.recorded_at, `${where}: revokes from a time that has not come`);
+      say(key?.holder !== "person" || [...keys.values()].some((k) => k !== key && k.holder === "person" && !k.revoked), `${where}: no other key of a person would be left`);
       if (key) key.revoked = h.recorded_at;
       for (const x of seen.values()) if (x.h.author === body.key && x.h.recorded_at >= body.from) doubtful.push(x.where);
     }
@@ -346,7 +367,7 @@ export function verifyFile(bytes) {
         if (r) Object.assign(r, { event: id, content: undefined, given: false });
       }
       if (kind === "number.assign") {
-        if (!r && ids.some((x) => blank(x, stream))) r = stub(body.record, Object.keys(LETTER).find((t) => LETTER[t].test(body.number)), stream);
+        if (!r && ids.some((x) => blank(x, stream))) r = stub(body.record, Object.keys(LETTER).find((t) => t !== "finding" && LETTER[t].test(body.number)) ?? "finding", stream);
         if (!r || r.stream !== stream) wrong.push(`${where}: no such record in this stream before it`);
         else {
           say(!r.number && !numbers.has(body.number), `${where}: ${body.number} is taken, or the record has its number`);
@@ -386,9 +407,12 @@ export function verifyFile(bytes) {
       }
       if (kind === "declassify") {
         const shown = body.event, by = keys.get(shown.author), shownId = eventId(shown);
+        moment(shown.recorded_at);
         if (shown.kind === "declassify") refuse(`${where}: opens an event that opens another`);
         shaped(body.body, shown.kind, where);
         say(shown.case === h.case && shown.recorded_at < h.recorded_at, `${where}: opens an event of another case, or of a later time`);
+        say(liesIn(shown.kind, shown.stream) && shown.recorded_at >= opening.h.recorded_at, `${where}: opens an event that cannot lie there, or is older than the case`);
+        say(by && shown.recorded_at >= by.added && SIGNS[by.holder](shown.kind) && (!by.revoked || shown.recorded_at <= by.revoked), `${where}: opens an event its key could not sign then`);
         say(commitment(base(body.salt), body.body) === shown.body, `${where}: the content shown is not what the event committed to`);
         say(by && body.signature.key === shown.author && holds(by.key, shownId, body.signature), `${where}: the event shown is not signed by a key of this case`);
         say(!nested(stream, shown.stream), `${where}: opens nothing: its readers read that stream already`);
@@ -404,6 +428,7 @@ export function verifyFile(bytes) {
 
   // References: to a record that is here and open to every reader of this one, or said to be closed. Reasons
   // said to lie elsewhere. What the file says it withholds.
+  const nowhere = [], blanks = all.filter((x) => x.h.kind === "reason" && !x.body).map((x) => x.h.stream);
   const closed = new Map(), here = new Set(all.filter((x) => x.body && "record" in x.body).map((x) => x.body.record));
   for (const { h, body, where, id } of all) {
     if (!body) continue;
@@ -418,12 +443,12 @@ export function verifyFile(bytes) {
       else say(ref.stream === target, `${where}: says the record lies in ${ref.stream}, and it lies in ${target}`);
     }
     const aside = isObject(body.reason) ? body.reason.stream : undefined;
-    if (aside && journals.includes(aside)) {
-      say(all.some((x) => x.h.kind === "reason" && x.h.stream === aside && (!x.body || x.body.of === id)), `${where}: says its reason lies in ${aside}, and it does not`);
-    }
+    if (aside && journals.includes(aside) && !all.some((x) => x.h.kind === "reason" && x.h.stream === aside && x.body?.of === id)) nowhere.push([where, aside]);
   }
+  const count = (list, s) => list.filter((x) => x === s).length; // an erased reason says no more of what it was the reason
+  for (const [where, s] of nowhere) say(count(nowhere.map((x) => x[1]), s) <= count(blanks, s), `${where}: says its reason lies in ${s}, and it does not`);
   say(same([...closed.keys()].sort().map((k) => closed.get(k)), pack.withheld), "the list of what is withheld is not true to the events");
-  return { pack, point, token: "token" in pointed, events: all.length, journals, wrong, doubtful, key: home.id };
+  return { pack, point, stamp: stamp?.when, events: all.length, journals, wrong, doubtful, key: home.id };
 }
 
 // The vectors.
@@ -482,8 +507,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const r = verifyFile(readFileSync(first));
       console.log(`${first}: ${r.events} events in ${r.journals.length} journals for ${r.pack.recipient}, ${r.wrong.length} wrong`);
       r.wrong.forEach((line) => console.log(`  WRONG  ${printable(line)}`));
-      console.log(`  NOTE   made at point ${r.point.seq}, ${r.point.at}; whether there is a later one, only the sender can say`);
-      console.log(`  NOTE   ${r.token ? "a time-stamp is over this point; this reader does not check who gave it" : "the point carries no time-stamp: nothing here proves when it was made"}`);
+      console.log(`  NOTE   made at point ${r.point.seq}, ${r.point.at}; whether there is a later one, or another history of the case under this one, no file can say`);
+      console.log(`  NOTE   ${r.stamp ? `the point carries what reads as a time-stamp of ${r.stamp}; this reader does not check who gave it` : "the point carries no time-stamp: nothing here proves when it was made"}`);
       if (r.pack.absent.length) console.log(`  NOTE   the sender says there is nothing for you in: ${r.pack.absent.join(", ")}`);
       if (r.pack.withheld.length) console.log(`  NOTE   ${r.pack.withheld.length} records named here are withheld`);
       if (r.doubtful.length) console.log(`  NOTE   signed with a key after it was lost, before that was known: ${r.doubtful.join(", ")}`);
