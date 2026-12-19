@@ -159,6 +159,9 @@ def references(c):
         for key in ("made_by", "held_by"):
             need(f"{cid} {key}", carrier.get(key), c.actors, "actor")
         need(f"{cid} part_of", carrier.get("part_of"), c.carriers, "carrier")
+        seen = carrier.get("seen", {})
+        for actor in [seen.get("held_by")] + seen.get("by", []) + seen.get("present", []):
+            need(f"{cid} seen", actor, c.actors, "actor")
         derived = carrier.get("derived_from", {})
         need(f"{cid} derived_from", derived.get("carrier"), c.carriers, "carrier")
         need(f"{cid} derived_from", derived.get("act"), c.acts, "act")
@@ -235,7 +238,9 @@ def hard(c):
             errors.append(f"H6 {uid} {what} and has no disposition")
 
     # 3. Every file has its sha256, and a file kept in the case hashes to it.
-    unhashed = [cid for cid, carrier in c.carriers.items() if carrier["kind"] in HASHED and not carrier.get("sha256")]
+    # A carrier we looked at and hold no copy of has no hash of ours: it says who holds it instead.
+    unhashed = [cid for cid, carrier in c.carriers.items()
+                if carrier["kind"] in HASHED and not carrier.get("sha256") and "seen" not in carrier]
     if c.case["sample"]:
         if unhashed:
             notes.append(f"sample: {len(unhashed)} carriers have no sha256, so hashes are not checked")
@@ -346,6 +351,9 @@ def hard(c):
 def soft(c):
     """Soft checks: notes for the next version of the report."""
     notes = []
+    seen = [cid for cid, carrier in c.carriers.items() if "seen" in carrier]
+    if seen:
+        notes.append(f"{len(seen)} carriers were seen and not kept: what rests on them is reopened only at their holder")
     max_age = c.case.get("live_snapshot_max_age_days", 30)
     concluded = c.case.get("concluded_at")
     for cid, carrier in c.carriers.items():

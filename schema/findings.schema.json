@@ -73,6 +73,7 @@
           "items": {"enum": ["price", "before_signing", "before_close", "condition_to_close", "earn_out",
                              "spa_indemnity", "spa_warranty", "plan_100_days", "legal_dd"]}
         },
+        "method_item": {"type": "string", "minLength": 1, "description": "The item of the method this finding answers."},
         "first_100_days": {"type": "boolean", "description": "The fix takes engineers in the first 100 days after close."},
         "channel": {
           "description": "unclaimed: found by looking for what nobody claimed, not by checking a claim of the seller.",

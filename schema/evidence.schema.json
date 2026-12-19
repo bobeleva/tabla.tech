@@ -49,7 +49,7 @@
         "properties": {
           "id": {"type": "string", "pattern": "^V[0-9]+$"},
           "carrier": {"$ref": "common.schema.json#/$defs/carrier"},
-          "type": {"enum": ["ingestion", "message digest calculation", "fixity check", "replication", "redaction", "transfer", "capture"]},
+          "type": {"enum": ["ingestion", "message digest calculation", "fixity check", "replication", "redaction", "transfer", "capture", "deletion"]},
           "at": {"$ref": "common.schema.json#/$defs/time"},
           "by": {"$ref": "common.schema.json#/$defs/actor"},
           "to": {"$ref": "common.schema.json#/$defs/actor", "description": "Who holds the carrier after a transfer."},
@@ -77,7 +77,19 @@
         "kind": {"enum": ["file", "folder", "repository", "paper", "live_system", "record"]},
         "media_type": {"type": "string", "pattern": "^[a-z]+/[a-zA-Z0-9.+-]+$"},
         "sha256": {"oneOf": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}, {"type": "null"}],
-                   "description": "For a file or record; for a folder, of its manifest. null only in a sample."},
+                   "description": "For a file or record we hold; for a folder, of its manifest. null only in a sample."},
+        "seen": {
+          "description": "We looked at the carrier and hold no copy of it: who holds it, how and by whom it was looked at.",
+          "type": "object", "required": ["held_by", "by"], "additionalProperties": false,
+          "properties": {
+            "held_by": {"$ref": "common.schema.json#/$defs/actor"},
+            "how": {"enum": ["examine", "interview", "test"]},
+            "at": {"$ref": "common.schema.json#/$defs/time"},
+            "by": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/actor"}},
+            "present": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/actor"}},
+            "unknowns": {"$ref": "common.schema.json#/$defs/unknowns"}
+          }
+        },
         "path": {"type": "string", "minLength": 1, "description": "Where the file lies in the case folder, under data/."},
         "revision": {"type": "string", "minLength": 1},
         "as_of": {"$ref": "common.schema.json#/$defs/time", "description": "For a live system: the moment it was looked at."},
@@ -119,7 +131,7 @@
       },
       "allOf": [
         {"if": {"properties": {"origin": {"const": "derived"}}}, "then": {"required": ["derived_from"]}},
-        {"if": {"properties": {"kind": {"enum": ["file", "folder", "record"]}}}, "then": {"required": ["sha256"]}},
+        {"if": {"properties": {"kind": {"enum": ["file", "folder", "record"]}}}, "then": {"anyOf": [{"required": ["sha256"]}, {"required": ["seen"]}]}},
         {"if": {"properties": {"kind": {"enum": ["file", "record"]}}}, "then": {"required": ["media_type"]}},
         {"if": {"properties": {"access": {"enum": ["confidential", "privileged", "personal"]}}}, "then": {"required": ["held_by", "obtain"]}}
       ]

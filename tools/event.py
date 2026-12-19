@@ -1,0 +1,382 @@
+"""The bytes of the journal: canonical JSON, hashes, ids, commitments, signatures, trees, streams.
+
+After docs/event-format.md, edition 1.2. Nothing here reads a file or a database. verify/verify.mjs is a
+second implementation of the same rules that shares no code with this one; tests hold the two to the same bytes.
+"""
+
+import base64
+import hashlib
+import json
+import re
+import unicodedata
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
+
+EVENT, POINT, PACK = "tabla-event/1", "tabla-point/1", "tabla-pack/1"
+MAX_INT = 2**53 - 1
+MAX_DEPTH = 64
+DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+HEX16 = re.compile(r"^[0-9a-f]{32}$")
+STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
+HEADER = {"v", "case", "branch", "stream", "seq", "kind", "author", "recorded_at", "clock", "core", "schema", "body"}
+P256_ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+
+
+class FormatError(ValueError):
+    """The bytes or the values are not what the format allows."""
+
+
+# Canonical bytes (RFC 8785), over a narrower set of values than JSON: no null, no fractions, NFC strings.
+
+def check_text(text):
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise FormatError("a string holds half of a surrogate pair") from None
+    if not unicodedata.is_normalized("NFC", text):
+        raise FormatError(f"a string is not in NFC: {text[:40]!r}")
+
+
+def check_value(value, depth=0):
+    if depth > MAX_DEPTH:
+        raise FormatError(f"nested deeper than {MAX_DEPTH}")
+    if isinstance(value, bool):
+        return
+    if isinstance(value, int):
+        if abs(value) > MAX_INT:
+            raise FormatError(f"an integer beyond 2^53-1: {value}")
+    elif isinstance(value, str):
+        check_text(value)
+    elif isinstance(value, list):
+        for item in value:
+            check_value(item, depth + 1)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise FormatError(f"a key is not a string: {key!r}")
+            check_text(key)
+            check_value(item, depth + 1)
+    elif value is None:
+        raise FormatError("null: leave the field out")
+    elif isinstance(value, float):
+        raise FormatError(f"a number with a fraction: {value}; write it as {{\"decimal\": \"…\"}}")
+    else:
+        raise FormatError(f"not a JSON value: {type(value).__name__}")
+
+
+def canonical(value):
+    """The bytes a value is hashed as."""
+    check_value(value)
+    return _write(value).encode("utf-8")
+
+
+def _write(value):
+    if isinstance(value, dict):
+        keys = sorted(value, key=lambda k: k.encode("utf-16-be"))
+        return "{" + ",".join(f"{_write(k)}:{_write(value[k])}" for k in keys) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(map(_write, value)) + "]"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def parse(data):
+    """A value from its canonical bytes. Bytes that are not the canonical form of what they say are refused,
+    which refuses a repeated key, an exponent, -0, stray spaces and any other order of keys with them."""
+    def fraction(text):
+        raise FormatError(f"a number with a fraction or an exponent: {text}")
+
+    try:
+        value = json.loads(data.decode("utf-8"), parse_float=fraction, parse_constant=fraction)
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+        raise FormatError(f"not JSON in UTF-8: {error}") from None
+    except ValueError as error:
+        raise FormatError(str(error)) from None
+    if canonical(value) != data:
+        raise FormatError("not the canonical form of what it says (RFC 8785)")
+    return value
+
+
+# Hashes.
+
+def h(label, data):
+    return hashlib.sha256(b"tabla/v1/" + label.encode() + b"\x00" + data).digest()
+
+
+def name(digest):
+    return "sha256:" + digest.hex()
+
+
+def raw(text):
+    if not isinstance(text, str) or not DIGEST.match(text):
+        raise FormatError(f"not a digest: {text!r}")
+    return bytes.fromhex(text[7:])
+
+
+def b64(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def unb64(text):
+    try:
+        data = base64.b64decode(text + "=" * (-len(text) % 4), altchars=b"-_", validate=True)
+    except (ValueError, TypeError):
+        raise FormatError("not base64url") from None
+    if b64(data) != text:
+        raise FormatError("not base64url without padding")
+    return data
+
+
+def event_id(header):
+    return name(h("event", canonical(header)))
+
+
+def commitment(salt, body):
+    if len(salt) != 32:
+        raise FormatError("a salt is 32 bytes")
+    return name(h("body", salt + canonical(body)))
+
+
+def point_id(point):
+    return name(h("point", canonical(point)))
+
+
+def journal_id(case, branch, stream):
+    return h("journal", canonical({"case": case, "branch": branch, "stream": stream}))
+
+
+def head_leaf(salt, journal, root, size):
+    """A journal's head as the deployment's tree holds it: fresh salt at each point, so a leaf says nothing."""
+    if len(salt) != 32 or len(journal) != 32 or len(root) != 32:
+        raise FormatError("a head is made of 32-byte parts")
+    return h("head", salt + journal + root + size.to_bytes(8, "big"))
+
+
+# Trees, exactly as RFC 9162, section 2.1. Leaves go in as their hashes.
+
+def leaf(data):
+    return hashlib.sha256(b"\x00" + data).digest()
+
+
+def node(left, right):
+    return hashlib.sha256(b"\x01" + left + right).digest()
+
+
+def _split(n):
+    return 1 << ((n - 1).bit_length() - 1)
+
+
+def root(leaves):
+    if not leaves:
+        return hashlib.sha256(b"").digest()
+    level = list(leaves)
+    while len(level) > 1:
+        pairs = [node(level[i], level[i + 1]) for i in range(0, len(level) - 1, 2)]
+        level = pairs + level[len(level) & ~1:]
+    return level[0]
+
+
+def inclusion(index, leaves):
+    if not 0 <= index < len(leaves):
+        raise FormatError(f"no leaf {index} in a tree of {len(leaves)}")
+    proof = []
+    while len(leaves) > 1:
+        k = _split(len(leaves))
+        if index < k:
+            proof.append(root(leaves[k:]))
+            leaves = leaves[:k]
+        else:
+            proof.append(root(leaves[:k]))
+            index, leaves = index - k, leaves[k:]
+    return proof[::-1]
+
+
+def included(index, size, leaf_hash, proof, expected):
+    """RFC 9162, section 2.1.3.2."""
+    if not 0 <= index < size:
+        return False
+    fn, sn, r = index, size - 1, leaf_hash
+    for p in proof:
+        if sn == 0:
+            return False
+        if fn & 1 or fn == sn:
+            r = node(p, r)
+            while not fn & 1 and fn:
+                fn, sn = fn >> 1, sn >> 1
+        else:
+            r = node(r, p)
+        fn, sn = fn >> 1, sn >> 1
+    return sn == 0 and r == expected
+
+
+def consistency(old, leaves):
+    """RFC 9162, section 2.1.4.1: what shows that the first `old` leaves are still there, in place."""
+    if not 0 < old <= len(leaves):
+        raise FormatError(f"no tree of {old} inside a tree of {len(leaves)}")
+
+    def subproof(m, d, whole):
+        if m == len(d):
+            return [] if whole else [root(d)]
+        k = _split(len(d))
+        if m <= k:
+            return subproof(m, d[:k], whole) + [root(d[k:])]
+        return subproof(m - k, d[k:], False) + [root(d[:k])]
+
+    return subproof(old, leaves, True)
+
+
+def consistent(old, new, old_root, new_root, proof):
+    """RFC 9162, section 2.1.4.2."""
+    if not 0 < old <= new:
+        return False
+    if old == new:
+        return not proof and old_root == new_root
+    proof = list(proof)
+    if old & (old - 1) == 0:
+        proof.insert(0, old_root)
+    if not proof:
+        return False
+    fn, sn = old - 1, new - 1
+    while fn & 1:
+        fn, sn = fn >> 1, sn >> 1
+    fr = sr = proof[0]
+    for c in proof[1:]:
+        if sn == 0:
+            return False
+        if fn & 1 or fn == sn:
+            fr, sr = node(c, fr), node(c, sr)
+            while not fn & 1 and fn:
+                fn, sn = fn >> 1, sn >> 1
+        else:
+            sr = node(sr, c)
+        fn, sn = fn >> 1, sn >> 1
+    return sn == 0 and fr == old_root and sr == new_root
+
+
+# Keys and signatures: ES256 over the 32 bytes of an id, kept as R || S.
+
+def new_key():
+    return ec.generate_private_key(ec.SECP256R1())
+
+
+def spki(public):
+    return public.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+
+
+def public_key(der):
+    try:
+        key = serialization.load_der_public_key(der)
+    except ValueError:
+        raise FormatError("not a public key") from None
+    if not isinstance(key, ec.EllipticCurvePublicKey) or key.curve.name != "secp256r1" or spki(key) != der:
+        raise FormatError("not a P-256 public key in its one DER form")
+    return key
+
+
+def key_id(der):
+    return name(h("key", der))
+
+
+def sign(private, digest):
+    r, s = decode_dss_signature(private.sign(raw(digest), ec.ECDSA(hashes.SHA256())))
+    return {"alg": "ES256", "key": key_id(spki(private.public_key())),
+            "sig": b64(r.to_bytes(32, "big") + s.to_bytes(32, "big"))}
+
+
+def signed(public, digest, signature):
+    if signature.get("alg") != "ES256" or set(signature) != {"alg", "key", "sig"}:
+        return False
+    data = unb64(signature["sig"])
+    if len(data) != 64:
+        return False
+    r, s = int.from_bytes(data[:32], "big"), int.from_bytes(data[32:], "big")
+    if not (0 < r < P256_ORDER and 0 < s < P256_ORDER):
+        return False
+    try:
+        public.verify(encode_dss_signature(r, s), raw(digest), ec.ECDSA(hashes.SHA256()))
+    except InvalidSignature:
+        return False
+    return True
+
+
+# Headers.
+
+def check_header(header):
+    """The fields of a header and their shapes; what they refer to is checked with the journal."""
+    if not isinstance(header, dict) or not HEADER <= set(header) <= HEADER | {"prev", "merged"}:
+        raise FormatError("a header has the wrong fields")
+    if header["v"] != EVENT:
+        raise FormatError(f"version {header['v']!r} is not {EVENT}")
+    if not isinstance(header["case"], str) or not HEX16.match(header["case"]):
+        raise FormatError("case is 16 bytes in hex")
+    if header["branch"] != "main" and not (isinstance(header["branch"], str) and HEX16.match(header["branch"])):
+        raise FormatError("branch is main or 16 bytes in hex")
+    if header["stream"] not in AUDIENCE:
+        raise FormatError(f"no such stream: {header['stream']!r}")
+    for field, least in (("seq", 0), ("schema", 1)):
+        if not isinstance(header[field], int) or isinstance(header[field], bool) or header[field] < least:
+            raise FormatError(f"{field} is an integer from {least}")
+    if ("prev" in header) != (header["seq"] > 0):
+        raise FormatError("prev is there from seq 1 on, and only then")
+    for field in ("author", "core", "body") + (("prev",) if "prev" in header else ()):
+        raw(header[field])
+    if not isinstance(header["recorded_at"], str) or not STAMP.match(header["recorded_at"]):
+        raise FormatError("recorded_at is UTC with milliseconds, 2026-12-19T10:58:03.605Z")
+    for field in ("kind", "clock"):
+        if not isinstance(header[field], str) or not header[field]:
+            raise FormatError(f"{field} is missing")
+    if "merged" in header:
+        for head in header["merged"]:
+            raw(head)
+
+
+# Streams: the ground on which an event is closed decides the journal it lies in, and who may read it.
+# yes, no, or decision: opened by an event of its own, never by default. A lawyer has yet to check every cell.
+
+RECIPIENTS = ("team", "client", "counsel", "expert", "other_side", "court")
+YES, NO, ASK = "yes", "no", "decision"
+AUDIENCE = {
+    #               team client counsel expert other court
+    "open":         (YES, YES, YES, YES, YES, YES),
+    "lpp-advice":   (YES, YES, YES, NO, NO, NO),
+    "lpp-lit":      (YES, YES, YES, NO, NO, NO),
+    "wp":           (YES, YES, YES, NO, YES, NO),
+    "conf":         (YES, YES, YES, ASK, ASK, ASK),
+    "pd":           (YES, ASK, YES, ASK, ASK, ASK),
+    "expert-draft": (YES, YES, YES, YES, NO, NO),
+    "court":        (ASK, ASK, ASK, ASK, ASK, YES),
+    "view-only":    (YES, ASK, ASK, ASK, YES, ASK),
+    "clean-team":   (ASK, NO, YES, ASK, YES, ASK),
+    "buyer-draft":  (YES, NO, ASK, NO, NO, NO),
+}
+
+
+def may_read(recipient, stream):
+    if recipient not in RECIPIENTS:
+        raise FormatError(f"no such recipient: {recipient!r}")
+    return AUDIENCE[stream][RECIPIENTS.index(recipient)]
+
+
+def open_to_readers_of(stream, target):
+    """Everyone who reads `stream` by default also reads `target` by default."""
+    return all(may_read(r, target) == YES for r in RECIPIENTS if may_read(r, stream) == YES)
+
+
+# References and decimals inside a body.
+
+def references(value):
+    """Every reference in a body: {"ref": record id}, with the stream named when the target is closed to a
+    reader of this event."""
+    if isinstance(value, dict):
+        if "ref" in value and set(value) <= {"ref", "stream"}:
+            yield value
+        else:
+            for item in value.values():
+                yield from references(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from references(item)

@@ -168,13 +168,12 @@ def run_rate_cost(finding, params):
     return rate.get("cost")
 
 
-def main(deal):
+def evaluate(deal):
+    """Every check on a case: what does not fit the schema, or else the case, its failed hard checks, the
+    report of rebuilt values, and the notes."""
     errors, records = structure_errors(deal)
     if errors:
-        print(f"{deal.name}: the records do not fit the schema")
-        for line in errors:
-            print("  INVALID  " + line)
-        return 1
+        return errors, None, [], Report(), []
     case = ev.Case(deal, records["case"], records["evidence"], records.get("acts"), records.get("excerpts"),
                    records.get("claims"), records.get("uses"), records.get("findings"))
     hard_errors, notes = ev.check(case)
@@ -185,7 +184,16 @@ def main(deal):
         for kid, claim in case.claims.items():
             if "status" in claim and claim["kind"] != "count":
                 report.same(f"claim {kid} status", ev.status(case.uses_of(kid)), claim["status"])
+    return [], case, hard_errors, report, notes
 
+
+def main(deal):
+    errors, case, hard_errors, report, notes = evaluate(deal)
+    if errors:
+        print(f"{deal.name}: the records do not fit the schema")
+        for line in errors:
+            print("  INVALID  " + line)
+        return 1
     print(f"{deal.name} ({case.case['profile']}): {report.passed} checks pass, {len(report.failed)} differ, "
           f"{len(hard_errors)} hard checks fail")
     for line in hard_errors:
