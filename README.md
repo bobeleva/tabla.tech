@@ -46,6 +46,9 @@ The one deal here, Project Bletchley, is the sample red-flag memo published at
   case's set, rebuild what the memo derives, and report what differs.
 - `tools/event.py`, `state.py`, `journal.py`, `records.py`: the bytes of an event, the rules of a case, the
   store in SQLite with its points and exports, and the way of the records into the journal and out of it.
+- `tools/sampling.py`: section 4 of the method: how many items to look at, what may be said afterwards, when
+  to stop, and the order in which a sample is drawn so that anybody can repeat it. Exact arithmetic, no
+  packages; `python tools/sampling.py tables` prints the tables of the method.
 - `verify/verify.mjs`: a second reader of exports, in JavaScript, that shares no code with the first and needs no
   packages. `vectors/format-1.json`: the bytes and hashes both must give.
 - `tests/`: each hard check fails on a record broken for it, and a small dispute case, with real files, a
