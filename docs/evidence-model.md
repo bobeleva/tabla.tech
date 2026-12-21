@@ -117,13 +117,13 @@ that does.
 
 | | Rule | Where it comes from |
 | --- | --- | --- |
-| D1 | Every file is in the case under `data/`, hashed and listed in the BagIt manifest; no file in the case goes unregistered | FRE 902(14); BagIt, RFC 8493 |
+| D1 | Every file is in the case under `data/`, hashed and listed in the BagIt manifest; no file in the case goes unregistered | BagIt, RFC 8493; FRE 902(14) in US federal courts only |
 | D2 | Each carrier's events start with intake, and no event is made by anyone who did not hold the carrier then; how it came to be what was taken in (`before_intake`) is said | ACPO principles 1 and 3; ISO/IEC 27037 |
-| D3 | The hash is taken at intake and checked again after intake and before each use | FRE 902(14), the certificate of a qualified person under 902(11) or (12) |
-| D4 | An RFC 3161 time-stamp token over the manifest, using sha256; verified against the authority's certificate when it is given | RFC 3161 |
-| D5 | Every tool that made a carrier, ran a probe, a search or a hash check names its version | ISO/IEC 27037 5.3 and 27042: repeatability and reproducibility |
+| D3 | The hash is taken at intake and checked again after intake and before each use | ISO/IEC 27037; in US federal courts, FRE 902(14) with a certificate under 902(11) or (12), which tabla does not write |
+| D4 | An RFC 3161 time-stamp token over the manifest, using sha256, verified as at its own time against the certificate of an authority the reader names from outside the case (`check.py --ca`); a certificate kept in the case proves nothing. The stamp comes before the conclusions it supports, and the gap from the last intake to it is noted: until then the hashes were the examiner's word. Revocation of the authority's certificate is not checked yet, and the check cannot tell a public authority from one the examiner made | RFC 3161 |
+| D5 | Every tool that made a carrier, ran a probe, a search or a hash check names its version. The check sees that a version is recorded, not that it is right | ISO/IEC 27037 5.3 and 27042: repeatability and reproducibility |
 | D6 | Every evaluation weighs two propositions (the schema enforces it in both sets) | FSR-GUI-0004; ISO 21043-4 |
-| D7 | The case does not sit in a git repository that has a remote, and nothing derived from a privileged carrier is less closed than it | Legal professional privilege |
+| D7 | The case does not sit in a git repository that has a remote, and nothing derived from a privileged carrier is less closed than it. This closes one way a case leaves the examiner's hands; sync folders, mail and AI providers are not checked, and whether anything is privileged is not the check's to decide | Confidentiality, on which privilege depends |
 
 A dispute case is never a sample and never public. The method of analysis itself is a matter for
 ISO/IEC 27041 and 27042; ISO/IEC 27037 covers only collection and preservation.

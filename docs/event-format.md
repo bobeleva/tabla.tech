@@ -124,7 +124,13 @@ ES256 over the 32 bytes of the id; the signature is kept as 64 bytes R ‖ S (RF
   numbers, access. Everything else is signed by a person, who signs anything but a model's proposal. Nobody
   writes "who" by hand: it is read from the signatures.
 
-This is a confirmation, not a qualified electronic signature (eIDAS, articles 3(12) and 25(2)).
+A signature made with a person's key is an electronic signature in the sense of eIDAS Article 3(10). The keys
+of the program, of the orchestrator and of the deployment belong to no natural person (Article 3(9)): what they
+sign is not a signature, and, where a legal person runs the deployment, at most an electronic seal (Article
+3(24), (25)). Neither may be refused as evidence solely because it is electronic or not qualified (Articles
+25(1), 35(1)), and neither carries a presumption of who made it: they are not qualified signatures or seals
+(Articles 3(12), 3(27), 25(2), 35(2)). A signature is written with the low S of the two that hold; see "Not
+done in this stage".
 
 ## 5. Streams
 

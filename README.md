@@ -1,32 +1,67 @@
 # tabla
 
-The evidence of a case kept as a journal. Every record, every file taken in, every copy given out and every
-check run is an event in the journal of its case: events are only ever added, and each is hashed, signed and
-chained to the one before, so nothing can be changed in place without it showing. Tables, the checks, the
-figures a memo derives and every export are built from the journal and can be built again. The journal is one
-SQLite file in the folder of the case; the files of the case lie beside it, each under a name derived from its
-hash.
+The evidence of a case kept as a journal, designed so that the handling of evidence can be shown to be
+forensically sound. Every record, every file taken in, every copy given out and every check run is an event in the
+journal of its case: events are only ever added by this program, and each is hashed, signed and chained to the one
+before. Tables, the checks, the figures a memo derives and every export are built from the journal and can be
+built again. The journal is one SQLite file in the folder of the case; the files of the case lie beside it, each
+under a name derived from its hash.
 
 A case is a technology due diligence or a dispute. Its records run under one of two sets of checks: **deal**,
-for due diligence, and **dispute**, which adds what a court asks of exhibits: hashes at intake and before each
-use, a custody chain without gaps, an RFC 3161 time-stamp, tool versions, and privileged material that stays
-local.
+for due diligence, and **dispute**, which checks that the records of each exhibit show the controls forensic
+practice expects (ISO/IEC 27037, the ACPO principles), so that their integrity and continuity can be shown if
+they are challenged: a hash recorded at intake and before each use, a custody record without gaps, an RFC 3161
+time-stamp, tool versions, and a case folder kept out of any git repository with a remote. Files kept in the
+case are hashed again; the rest is the examiner's record. The time-stamp is verified against the certificate of
+an authority the reader obtains and trusts independently of whoever prepared the case, and the gap from the
+last intake to it is reported; the check cannot tell a public authority from one the examiner made. These
+checks go to authenticity and weight; whether an exhibit is admitted, and what weight it carries, is for the
+court. A US court takes a witness for it, or the certification of a qualified person under FRE 902(13) or
+(14), with notice under 902(11); tabla does not write that certification.
 
 What a reader of a case can rely on:
 
-- **One root over everything written.** A point brings every journal of a deployment under one root, and a
-  time-stamping authority stamps the point by RFC 3161. Until then, when something was written is the writer's
-  word; once it is stamped, the token proves that it existed by then, to a reader who trusts the authority for a
-  reason outside the file.
-- **Each recipient gets their part and is told what is held back.** Events lie in streams by the ground on
-  which they are closed: legal privilege, without prejudice, confidential, third parties' personal data, a
-  clean team, the buyer's drafts. An export for one recipient is one file with the streams they may read; the
-  records it names and does not hold are listed as withheld, by id and stream only. Which recipient reads which
-  stream is a proposal until a lawyer has checked it.
-- **The file is checked without this code.** `verify/verify.mjs` is a second reader, in JavaScript, that shares no code with the first and needs no packages. Both give the same bytes, hashes and verdicts on
-  `vectors/format-1.json`.
-- **An erasure leaves a mark.** Content can be destroyed, with the files only it held; the headers stay, so the
-  chain still holds and a reader sees that something was there and was erased. Under a hold nothing is erased.
+- **A change shows against anything fixed outside the store.** A change to a written event is refused by the
+  store and detected by both readers. A journal cut short below a point, or a point taken out of the middle,
+  stops `check`, `point` and `export`. A cut past the last point, or one made together with the points that
+  saw it, takes no key and leaves nothing to find inside the store; and whoever holds the folder also holds the
+  keys, and can write a history again, points included. Either shows only against something that has left the
+  store: a file given out earlier (`journal.py verify --earlier`), or a time-stamp token someone else keeps. Two
+  such files show that there are two histories; their stamps show by when each existed, not which was written
+  first.
+- **Time can come from an authority.** A point brings every journal of a deployment under one root, and with
+  `point --tsa` or `export --tsa` the program asks an authority for an RFC 3161 token over it; without them
+  nothing is stamped, and a file says so. The token is evidence that the point, and through its hash tree every
+  event under it, existed no later than the time in the token. It is checked as at that time, so it still
+  verifies after the authority's certificate expires; revocation is not checked yet, so a token made with a key
+  reported compromised since verifies as well. Times written by the program may run up to five minutes past
+  the token; the token's time is the one that counts, and a point dated more than five minutes after its token
+  is refused. In the EU
+  a qualified electronic time stamp carries a presumption that its date and time are accurate and that the
+  data bound to them are intact (eIDAS, Article 41(2)); any other stamp may not be refused as evidence solely
+  because it is electronic or not qualified (Article 41(1)), and its weight is for the court. Elsewhere the
+  local rules of evidence apply. tabla does not yet check whether a stamp is qualified.
+- **Each recipient gets the streams they may read.** Events lie in streams by the ground on which they are
+  closed: legal privilege, without prejudice, confidential, third parties' personal data, a clean team, the
+  buyer's drafts. Where a record in the file names one the recipient may not read, the file lists it as
+  withheld, by id and stream only; records nothing in the file names are not listed. The record that names a
+  withheld one is given whole and may say what the withheld one shows: read what you send. This is not a
+  privilege log, and which recipient reads which stream is a default no lawyer has reviewed. tabla cannot yet
+  record an access policy signed by a case's lawyer; until it can, an export to anyone but the team carries
+  no privileged or without prejudice stream unless it is opened with its ground (`--open`), and no export is fit
+  for disclosure.
+- **A second reader.** `verify/verify.mjs` is a second implementation of the format, in JavaScript and without
+  packages. It shares the specification and `schema/` with the first, and the vectors in
+  `vectors/format-1.json` are generated by the first, so a fault in those would be shared by both. It does not
+  check who issued a time-stamp, nor compare two files: for those, use `journal.py verify --ca` and `--earlier`.
+  Each export is read back by the first reader before it is recorded as given; this catches a fault in
+  writing, not one the writer and the reader share.
+- **An erasure leaves a mark.** Erasing a record deletes from the store the body and salt of every event that
+  carried it, in every stream, and the files no other record holds. The headers stay, so the chain still
+  verifies, and so do the points and time-stamps made before; a reader sees that something was there and was
+  erased. Copies the store cannot reach (exports already given, the YAML a case was imported from, backups and,
+  until content is encrypted, the disk) are not erased; their recipients have to be told. While a hold is in
+  force nothing is erased. Whether this meets Article 17 GDPR in a given case is for counsel.
 
 The format is in [docs/event-format.md](docs/event-format.md); the eight kinds of record and the rules of both
 sets are in [docs/evidence-model.md](docs/evidence-model.md).
@@ -35,8 +70,8 @@ sets are in [docs/evidence-model.md](docs/evidence-model.md).
 
 Built and run on every push:
 
-- the journal: events, streams, points and their time-stamps, exports, erasure, and the second reader, by
-  edition 1.2 of the format;
+- the journal: events, streams, points and their time-stamps asked for over HTTP, exports that are read back
+  before they are given, erasure, and the second reader, by edition 1.2 of the format;
 - the records (actors, carriers, sources, acts, excerpts, claims, findings, uses) and both sets of checks;
 - section 4 of the method, sampling: how many items to look at, what may be said afterwards, when to stop.
 
@@ -45,11 +80,29 @@ Next:
 - Records go into a journal by import from YAML, and `project` writes them back out. A window for working on a
   case that writes straight into the journal, and the intake of files and mail, come next; YAML then stays
   only as a format of exchange.
-- A dispute is still checked in its folder, where its manifest and token lie: `journal.py check` refuses one.
+- A dispute is still checked in its folder, from YAML the examiner wrote, where its manifest and token lie:
+  `journal.py check` refuses one, and the checks see that a fixity check is recorded, not that it was run.
 - Encryption of content in the store, with the case key recovered by two holders of three. Until then, keep
   the folder on an encrypted disk.
-- Keys in hardware rather than in files; branches, a second copy of a case and merges; PostgreSQL for a store
-  shared by a firm; evidence records by RFC 4998.
+- Keys are files beside the journal. One key, the examiner's, signs every event of a case, the program's
+  checks and exports included; the deployment's key, also a file, signs every point and seals every export.
+  Keys held in hardware, and a key of the program's own, come next.
+- Points stamped every day and at every export, by two authorities in different countries, at least one of
+  them qualified and checked against the EU trusted list, with the chain and its revocation status kept with
+  the point, and each point kept by a second party as well.
+- An access policy for each case, signed by its lawyer, that the exporter and both readers follow in place of
+  the default table: a privileged stream left out of a file on purpose, and said to be; without prejudice
+  material given to a court by decision, as on costs; exports for disclosure, with native files, a load file
+  (DAT/OPT) and a privilege log.
+- A dispute is not put under a hold when it is opened, and the command line has no `hold`: until both, erase
+  nothing in a case that may come to court, where, in England and Wales, the duty to preserve begins once
+  proceedings are in contemplation (PD 57AD, paragraphs 3.1 and 4).
+- A stream is a label, not a decision on privilege: each closed record will carry its ground, its lawyer and a
+  review status, and a record that relies on a closed excerpt will lie in that excerpt's stream.
+- Some fields that are never erased (the case's title, a device's name, the ground of a hold or an erasure)
+  can hold personal data; they will take codes or references instead.
+- Branches, a second copy of a case and merges; PostgreSQL for a store shared by a firm; evidence records by
+  RFC 4998.
 - Exports to OSCAL, CASE/UCO and PROV-O, the claims outside the AI register, and the generator that writes
   the memo from the records.
 
@@ -91,7 +144,8 @@ side, each file read by both readers.
     options it compares for a finding, and the open questions for management.
 - `tests/`: each hard check fails on a record broken for it; the journal and both readers agree on sound files
   and refuse broken ones; a small dispute case, with real files, a custody chain and a token from a throwaway
-  time-stamping authority, passes the stricter set.
+  time-stamping authority, passes the stricter set. Its token comes from an authority whose certificate the test
+  gives from outside the case: the test shows how D4 works, not a time anyone else should trust.
 
 ## Running it
 
@@ -117,6 +171,13 @@ The records checked against the memo directly:
 python tools/check.py deals/bletchley
 ```
 
+A dispute is checked in its folder, with the certificate of a time-stamping authority you trust, kept outside
+the case:
+
+```
+python tools/check.py CASE --ca authority.pem
+```
+
 Each check exits with 1 when a record does not fit its schema, a hard check fails, a rebuilt value differs or a
 file does not verify. Notes never fail it.
 
@@ -135,7 +196,7 @@ file does not verify. Notes never fail it.
 | engineers × months × rate of each option | the one-off cost of each option, and the finding's own cost for the recommended one |
 | the sources each finding rests on | the sources the memo prints in brackets for it |
 | the findings found by the second channel, or awaiting the legal DD | the two lists on page 9 |
-| the uses aimed at each claim that may count (pass or degrade) | the verdict on it, confirmed or refuted, or the reason why there is none |
+| the uses aimed at each claim that may count (pass or degrade) | the verdict on it, confirmed or refuted, or the reason why there is none. One use that counts is enough, a degraded one included: a verdict is a rule applied to the records, not an expert's opinion |
 
 It also requires every finding named in a list, an option, a claim or a question to be in the register.
 
