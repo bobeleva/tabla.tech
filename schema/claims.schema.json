@@ -20,7 +20,8 @@
       "refuted_if": {"type": "string", "minLength": 1, "description": "What will be observed if the claim is false, written before the evidence is read."},
       "not_testable": {"type": "string", "minLength": 1, "description": "Why nobody can write that condition. The claim goes back to whoever made it, to be restated."},
       "awaits": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^R[0-9]+$"}, "description": "The requests whose answer the claim cannot be checked without."},
-      "verdict": {"enum": ["confirmed", "refuted", "not_checked", "access_refused", "not_testable", "inconclusive"], "description": "What the report prints: one of the two verdicts, or the reason why there is none. The check rebuilds it."}
+      "verdict": {"enum": ["confirmed", "refuted", "not_checked", "access_refused", "not_testable", "inconclusive"], "description": "What the report prints: one of the two verdicts, or the reason why there is none. The check rebuilds it."},
+      "narrowed": {"type": "string", "minLength": 1, "description": "Where the verdict rests on degraded uses only: the narrower claim it holds for, as the report prints it. The check says when it is missing or out of place."}
     }
   }
 }

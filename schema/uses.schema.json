@@ -19,6 +19,7 @@
       "drafted_by": {"$ref": "common.schema.json#/$defs/actor", "description": "A model that drafted the use; by is then the person who checked it."},
       "disposition": {"$ref": "common.schema.json#/$defs/disposition"},
       "rival": {"type": "string", "minLength": 1, "description": "The live alternative the use leaves open."},
+      "narrows": {"type": "string", "minLength": 1, "description": "Required where a degraded use supports or refutes a claim: the narrower claim it carries, which is all it may carry (FPF A.10)."},
       "window": {"type": "object", "additionalProperties": false, "minProperties": 1,
                  "properties": {"from": {"$ref": "common.schema.json#/$defs/time"}, "to": {"$ref": "common.schema.json#/$defs/time"}},
                  "description": "The period the excerpt must describe for the use to hold."},

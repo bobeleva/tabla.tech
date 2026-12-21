@@ -4,8 +4,9 @@
 # found: what the memo prints against the claim. refuted_if: what would be observed if the claim were false,
 # or not_testable: why nobody can say. In a deal they are written before the evidence is read; for this sample
 # they were added after the memo. verdict: confirmed or refuted, or why there is none; the check rebuilds it
-# from the uses aimed at the claim (uses.yaml). Memo v0.9 prints the older words: contradicted for refuted,
-# observed for confirmed, and not verified for K6.
+# from the uses aimed at the claim (uses.yaml). narrowed: when only degraded uses carry the verdict, the
+# narrower claim it holds for, which the register prints beside it. Memo v0.9 prints the older words:
+# contradicted for refuted, observed for confirmed, and not verified for K6.
 - id: K1
   text: "“AI” 147 times in the information memorandum"
   kind: count
@@ -31,6 +32,7 @@
   found: "Checked by asking the model that wrote them if it is sure. It is always sure"
   refuted_if: "The check on record for a draft is not a person's"
   verdict: refuted
+  narrowed: "Refuted for the pipeline: every check on record there, all 312, is the model that wrote the KIIS; sign-offs kept outside it were not read"
 - id: K4
   text: An AI autopilot invests for you
   kind: state
@@ -40,6 +42,7 @@
   found: "Rules, not a model: a ceiling bid or a follow mode. One investor's two autopilots outbid each other 41 times on one lot"
   refuted_if: "The code that places the bids uses no model"
   verdict: refuted
+  narrowed: "Refuted for the code at commit 7c2d91e: it bids by rules and calls no model; the deployed configuration was not read"
 - id: K5
   text: 24/7 AI compliance support
   kind: state

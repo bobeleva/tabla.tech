@@ -170,6 +170,16 @@ def run_rate_cost(finding, params):
     return rate.get("cost")
 
 
+def rebuilt_verdict(claim, uses, requests):
+    """The verdict the uses give, and whether it holds only for the narrower claim its degraded uses name."""
+    value = ev.verdict(claim, uses, requests)
+    return value + (", narrowed" if ev.narrowed(claim, uses, requests) else "")
+
+
+def stated_verdict(claim):
+    return claim["verdict"] + (", narrowed" if "narrowed" in claim else "")
+
+
 def evaluate(deal, ca=None):
     """Every check on a case: what does not fit the schema, or else the case, its failed hard checks, the
     report of rebuilt values, and the notes."""
@@ -187,7 +197,7 @@ def evaluate(deal, ca=None):
     else:
         for kid, claim in case.claims.items():
             if "verdict" in claim and claim["kind"] != "count":
-                report.same(f"claim {kid} verdict", ev.verdict(claim, case.uses_of(kid), case.requests), claim["verdict"])
+                report.same(f"claim {kid} verdict", rebuilt_verdict(claim, case.uses_of(kid), case.requests), stated_verdict(claim))
     return [], case, hard_errors, report, notes
 
 
@@ -338,7 +348,7 @@ def rebuild(deal, records, case, report):
         cited.setdefault(case.excerpts[claim["excerpt"]]["source"], []).append(kid)
         uses = case.uses_of(kid)
         if "verdict" in claim and claim["kind"] != "count":
-            report.same(f"claim {kid} verdict", ev.verdict(claim, uses, case.requests), claim["verdict"])
+            report.same(f"claim {kid} verdict", rebuilt_verdict(claim, uses, case.requests), stated_verdict(claim))
         named = {e for fid in claim["findings"] for e in by_id[fid]["evidence"]}
         vague = [fid for fid in claim["findings"] if any(term in evidence.get("vague", [])
                  for term in printed_terms(by_id[fid]["stated"].get("sources", [])))]

@@ -152,6 +152,27 @@ def verdict(claim, uses, requests):
     return "not_checked"
 
 
+def narrowed(claim, uses, requests):
+    """The degraded uses a verdict rests on, where no use that passed carries it; empty when one does, or when
+    there is no verdict. Such a verdict holds only for the narrower claim they name: in FPF A.10 a degraded use
+    supports a named narrower use and no more, and degrade narrows the claim rather than adding a verdict
+    (C.37). A refutation needs one refuted scope carried by a use that passed; a confirmation needs it in every
+    scope."""
+    value = verdict(claim, uses, requests)
+    if value not in ("confirmed", "refuted"):
+        return []
+    polarity = "refutes" if value == "refuted" else "supports"
+    scopes = {}
+    for u in uses:
+        if u["polarity"] == polarity and u.get("disposition") in COUNTING:
+            scopes.setdefault(u.get("scope", ""), []).append(u)
+    carried = [any(u["disposition"] == "pass" for u in group) for group in scopes.values()]
+    if any(carried) if value == "refuted" else all(carried):
+        return []
+    return [u["id"] for group, held in zip(scopes.values(), carried) if not held for u in group
+            if u["disposition"] == "degrade"]
+
+
 def references(c):
     """Every id a record names must exist, and ids are unique within their kind."""
     errors = []
@@ -255,6 +276,8 @@ def hard(c):
         if (to_claim or to_priced) and "disposition" not in use:
             what = "supports or refutes a claim" if to_claim else "bears on a finding that goes into the price"
             errors.append(f"H2 {uid} {what} and has no disposition")
+        if to_claim and use.get("disposition") == "degrade" and "narrows" not in use:
+            errors.append(f"H2 {uid} is degraded and does not name the narrower claim it carries (narrows)")
 
     # 3. Every file has its sha256, and a file kept in the case hashes to it.
     # A carrier we looked at and hold no copy of has no hash of ours: it says who holds it instead.

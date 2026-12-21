@@ -6,30 +6,39 @@
 # goes into the price. Only pass and degrade count towards the verdict on a claim.
 # rival: the live alternative the use leaves open. absence: why the searched-for thing would have left a
 # trace in what was searched. scope: the part of the claim the use speaks to, when not the whole claim.
+# narrows: what a degraded use carries, a narrower claim than its target; required where it supports or
+# refutes a claim (FPF A.10).
 - {id: U1, excerpt: X7, target: K1, polarity: limits, by: P9, at: "2026-11-05",
    shows: "a language model is called from three services only: KIIS, the support chatbot and sticker names"}
 - {id: U2, excerpt: X8, target: K2, polarity: refutes, by: P9, at: "2026-11-03", disposition: degrade,
    shows: "the written procedure screens issuers with a news API and an analyst checklist; no model",
-   rival: "the procedure may not be what runs; the screening system's configuration was not read"}
+   rival: "the procedure may not be what runs; the screening system's configuration was not read",
+   narrows: "the written screening procedure uses no model; whether it is what runs was not read"}
 - {id: U3, excerpt: X9, target: K2, polarity: refutes, by: P9, at: "2026-11-03", disposition: pass,
    shows: "in 12 months the screening raised one alert, set off by a press article about the issuer's licence",
    rival: "alerts may be kept outside this sheet; ask whether it is the only alert register"}
 - {id: U13, excerpt: X7, target: K2, polarity: refutes, by: P9, at: "2026-11-05", disposition: degrade,
    shows: "three services called a model in 12 months, and issuer screening is not one of them",
-   rival: "the screening may call a model that does not go through this gateway; its configuration was not read"}
+   rival: "the screening may call a model that does not go through this gateway; its configuration was not read",
+   narrows: "no model was called for issuer screening through the model gateway in 12 months"}
 - {id: U4, excerpt: X10, target: K3, polarity: refutes, by: P9, at: "2026-11-05", disposition: degrade,
    shows: "the check on each KIIS is the model that wrote it, asked whether it is sure",
-   rival: "a person may review KIIS outside the pipeline; ask for sign-off records"}
+   rival: "a person may review KIIS outside the pipeline; ask for sign-off records",
+   narrows: "inside the pipeline, the only check on a KIIS is the model that wrote it"}
 - {id: U5, excerpt: X11, target: K3, polarity: refutes, by: P9, at: "2026-11-05", disposition: degrade,
-   shows: "the model answered yes to all 312 checks"}
+   shows: "the model answered yes to all 312 checks",
+   narrows: "every check on record in the pipeline, all 312, is the model's own and none a person's"}
 - {id: U6, excerpt: X12, target: K4, polarity: refutes, by: P9, at: "2026-11-06T12:00+01:00", disposition: degrade,
    shows: "in 7c2d91e follow_mode deterministically bids top_bid + step",
-   rival: "a model may run in another service; check the deployed configuration"}
+   rival: "a model may run in another service; check the deployed configuration",
+   narrows: "at commit 7c2d91e, follow mode places bids by a fixed rule"}
 - {id: U7, excerpt: X13, target: K4, polarity: refutes, by: P9, at: "2026-11-06T12:00+01:00", disposition: degrade,
-   shows: "in 7c2d91e ceiling_bid stops at a fixed cap; no model input"}
+   shows: "in 7c2d91e ceiling_bid stops at a fixed cap; no model input",
+   narrows: "at commit 7c2d91e, the ceiling bid stops at a fixed cap"}
 - {id: U8, excerpt: X14, target: K4, polarity: refutes, by: P9, at: "2026-11-06T12:05+01:00", disposition: degrade,
    shows: "no ML library and no inference call anywhere in 7c2d91e",
-   absence: {why_trace: "a model here needs an ML library import or a network call to inference; both patterns were searched"}}
+   absence: {why_trace: "a model here needs an ML library import or a network call to inference; both patterns were searched"},
+   narrows: "the code at commit 7c2d91e loads no ML library and calls no inference service"}
 - {id: U9, excerpt: X15, target: K4, polarity: neutral, by: P9, at: "2026-11-06T12:10+01:00",
    shows: "self-outbidding fits a bad rule and a bad model alike"}
 - {id: U10, excerpt: X15, target: F14, polarity: supports, by: P9, at: "2026-11-06T12:10+01:00",

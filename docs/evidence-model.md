@@ -19,9 +19,9 @@ examiner has reviewed it.
 | Source (`E`) | `evidence.yaml` | what it is; its edition or the moment it describes; the carriers that carry it | what it is about, how many conversations it records |
 | Act (`T`) | `acts.yaml` | kind: said, wrote, approved, issued, did, probed, refused; who; when, or that it is unknown; where it is recorded; established, or a candidate known only from its record | to whom, by which channel, about what; for a probe, the rivals it tells apart, when they were declared and what each predicts |
 | Excerpt (`X`) | `excerpts.yaml` | carrier, source, the address inside the carrier, the text word for word | translation and who made it, who transcribed it |
-| Claim (`K`) | `claims.yaml` | text, kind (state, forecast, count), the act it is made in, the excerpt where it stands | the findings it bears on, what the report prints against it, what would refute it or why nobody can say, the requests it waits for, the verdict |
+| Claim (`K`) | `claims.yaml` | text, kind (state, forecast, count), the act it is made in, the excerpt where it stands | the findings it bears on, what the report prints against it, what would refute it or why nobody can say, the requests it waits for, the verdict, and the narrower claim it holds for where only degraded uses carry it |
 | Finding (`F`, `S`) | `findings.yaml` | title, kind (observation, analysis, version, evaluation, categorical), author, routes into the deal | rivals, the two propositions of an evaluation, reliance while another workstream has yet to confirm it |
-| Use (`U`) | `uses.yaml` | excerpt, target (a claim or a finding), polarity (supports, refutes, limits, neutral), one sentence on what it shows, who recorded it and when; a disposition where it supports or refutes a claim or bears on a finding that goes into the price | scope, window, limit, the live alternative, why an absence would have left a trace |
+| Use (`U`) | `uses.yaml` | excerpt, target (a claim or a finding), polarity (supports, refutes, limits, neutral), one sentence on what it shows, who recorded it and when; a disposition where it supports or refutes a claim or bears on a finding that goes into the price; for a degraded use of a claim, the narrower claim it carries | scope, window, limit, the live alternative, why an absence would have left a trace |
 
 Requests (`R`) and carrier events (`V`) complete it. Events follow the PREMIS event types: ingestion,
 message digest calculation, fixity check, replication, redaction, transfer, capture; each has who,
@@ -57,6 +57,13 @@ There are two verdicts, **confirmed** and **refuted**. Only uses with the dispos
 Supports and refutes are first told apart by scope: a refuted scope makes the claim refuted, and a supported
 one confirmed. Several excerpts of one source count as one (C.2.2:4.3), and the check says so.
 
+A use that passed carries the claim as it is stated. A degraded one carries only a narrower claim, and names
+it (`narrows`): in FPF a degraded use supports a named narrower use and no more (A.10), and degrade narrows the
+claim rather than adding a verdict of its own (C.37). So where no use that passed carries the verdict, it holds
+only for the narrower claim, which the claim names in `narrowed` and the register prints beside the verdict. A
+refutation is carried as stated by one refuted scope with a use that passed; a confirmation, by such a use in
+every scope. The check says when `narrowed` is missing, or stands where a passed use carries the claim.
+
 Without a verdict, the record says why:
 
 | Value | Why there is no verdict |
@@ -78,7 +85,8 @@ checked (F.10:4.2). So none of the four values above says that the claim is fals
 1. Every use has an excerpt with an address and its text. The whole carrier is an address only for a use
    about the carrier.
 2. Every use has a polarity and one sentence on what it shows. A use that supports or refutes a claim, or
-   bears on a finding that goes into the price, has a disposition.
+   bears on a finding that goes into the price, has a disposition; a degraded one that supports or refutes a
+   claim names the narrower claim it carries.
 3. Every file has a sha256, and a file kept in the case hashes to it. A file that was seen and not kept, as in
    a data room nothing may leave, says who holds it instead. A fictional sample has no files; the check skips
    hashes and says so in a note.

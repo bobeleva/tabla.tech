@@ -97,7 +97,37 @@ def test_only_pass_and_degrade_count_towards_a_verdict(deal):
             find(records, uid)["disposition"] = "evidence-needed"
     edit(deal, "uses", hold)
     code, out = run(deal)
-    assert code == 1 and "DIFFERS  claim K4 verdict: rebuilt not_checked, memo states refuted" in out
+    assert code == 1 and "DIFFERS  claim K4 verdict: rebuilt not_checked, memo states refuted, narrowed" in out
+
+
+def test_a_degraded_use_names_the_narrower_claim_it_carries(deal):
+    """FPF A.10: degrade supports only a named narrower use."""
+    edit(deal, "uses", lambda r: find(r, "U6").pop("narrows"))
+    code, out = run(deal)
+    assert code == 1 and "INVALID  H2 U6 is degraded and does not name the narrower claim it carries (narrows)" in out
+
+
+def test_a_verdict_on_degraded_uses_only_holds_for_the_narrower_claim(deal):
+    edit(deal, "claims", lambda r: find(r, "K4").pop("narrowed"))
+    assert "DIFFERS  claim K4 verdict: rebuilt refuted, narrowed, memo states refuted" in run(deal)[1]
+
+
+def test_a_use_that_passed_carries_the_claim_as_stated(deal):
+    """K2 is refuted by a use that passed beside two degraded ones; K4 becomes so when one of its uses passes."""
+    edit(deal, "claims", lambda r: find(r, "K2").update(narrowed="for the test"))
+    assert "DIFFERS  claim K2 verdict: rebuilt refuted, memo states refuted, narrowed" in run(deal)[1]
+    edit(deal, "claims", lambda r: find(r, "K2").pop("narrowed"))
+    edit(deal, "uses", lambda r: find(r, "U8").update(disposition="pass", rival="for the test"))
+    assert "DIFFERS  claim K4 verdict: rebuilt refuted, memo states refuted, narrowed" in run(deal)[1]
+
+
+def test_a_confirmation_needs_a_pass_in_every_scope(deal):
+    """K5 is confirmed by two uses that passed. A degraded support of another part of it narrows it."""
+    edit(deal, "uses", lambda r: r.append({"id": "U99", "excerpt": "X16", "target": "K5", "polarity": "supports",
+                                           "scope": "every hour of a public holiday", "by": "P9", "at": "2026-11-07",
+                                           "disposition": "degrade", "shows": "for the test",
+                                           "narrows": "on the holidays in the sample the chatbot replied"}))
+    assert "DIFFERS  claim K5 verdict: rebuilt confirmed, narrowed, memo states confirmed" in run(deal)[1]
 
 
 def test_without_a_verdict_the_reason_is_told(deal):

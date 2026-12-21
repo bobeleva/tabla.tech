@@ -204,7 +204,7 @@ file does not verify. Notes never fail it.
 | engineers × months × rate of each option | the one-off cost of each option, and the finding's own cost for the recommended one |
 | the sources each finding rests on | the sources the memo prints in brackets for it |
 | the findings found by the second channel, or awaiting the legal DD | the two lists on page 9 |
-| the uses aimed at each claim that may count (pass or degrade) | the verdict on it, confirmed or refuted, or the reason why there is none. One use that counts is enough, a degraded one included: a verdict is a rule applied to the records, not an expert's opinion |
+| the uses aimed at each claim that may count (pass or degrade) | the verdict on it, confirmed or refuted, or the reason why there is none; and whether it holds only for a narrower claim. A use that passed carries the claim as stated. Where only degraded uses carry it, the verdict holds for the narrower claim they name, and the register prints that claim beside it (FPF A.10). A verdict is a rule applied to the records, not an expert's opinion |
 
 It also requires every finding named in a list, an option, a claim or a question to be in the register.
 
