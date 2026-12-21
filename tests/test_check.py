@@ -7,6 +7,7 @@ import hashlib
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -17,8 +18,8 @@ CHECK = ROOT / "tools" / "check.py"
 BLETCHLEY = ROOT / "deals" / "bletchley"
 
 
-def run(case):
-    result = subprocess.run([sys.executable, str(CHECK), str(case)], capture_output=True, text=True)
+def run(case, *options):
+    result = subprocess.run([sys.executable, str(CHECK), str(case), *options], capture_output=True, text=True)
     return result.returncode, result.stdout
 
 
@@ -87,7 +88,7 @@ def test_a_use_is_not_older_than_its_carrier(deal):
 def test_a_claim_use_needs_a_disposition(deal):
     edit(deal, "uses", lambda r: find(r, "U6").pop("disposition"))
     code, out = run(deal)
-    assert code == 1 and "INVALID  H6 U6 supports or refutes a claim and has no disposition" in out
+    assert code == 1 and "INVALID  H2 U6 supports or refutes a claim and has no disposition" in out
 
 
 def test_only_pass_and_degrade_count_towards_a_verdict(deal):
@@ -194,6 +195,11 @@ def tsa(folder, manifest):
     return folder / "manifest.tsr"
 
 
+def trusted(case):
+    """The option that names the test authority's certificate, kept outside the case."""
+    return "--ca", str(case.parent / "authority.pem")
+
+
 @pytest.fixture
 def dispute(tmp_path):
     case = tmp_path / "case"
@@ -205,9 +211,10 @@ def dispute(tmp_path):
     manifest.write_text(f"{sha(letter)}  data/letter.eml\n{sha(note)}  data/notes.md\n")
     if tsa(case, manifest) is None:
         pytest.skip("openssl cannot act as a test time-stamping authority here")
+    (case / "tsa.crt").rename(tmp_path / "authority.pem")  # the reader's own, outside the case
     case_record = {"id": "test", "title": "A test dispute", "profile": "dispute", "sample": False, "public": False,
-                   "examiner": "P1", "concluded_at": "2026-12-20",
-                   "timestamp": {"manifest": "manifest-sha256.txt", "token": "manifest.tsr", "ca": "tsa.crt"}}
+                   "examiner": "P1", "concluded_at": (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat(),
+                   "timestamp": {"manifest": "manifest-sha256.txt", "token": "manifest.tsr"}}
     evidence = {
         "requests": [],
         "actors": [{"id": "P1", "name": "Examiner", "kind": "person"},
@@ -254,49 +261,77 @@ def dispute(tmp_path):
 
 
 def test_dispute_passes(dispute):
-    code, out = run(dispute)
+    code, out = run(dispute, *trusted(dispute))
     assert code == 0, out
 
 
 def test_dispute_detects_a_changed_file(dispute):
     (dispute / "data" / "letter.eml").write_text("Dear Sir,\nThe meeting is on Tuesday.\n")
-    code, out = run(dispute)
+    code, out = run(dispute, *trusted(dispute))
     assert code == 1 and "INVALID  H3 C1: letter.eml no longer hashes to its sha256" in out
 
 
 def test_dispute_needs_a_hash_check_before_each_use(dispute):
     edit(dispute, "evidence", lambda r: r.update(events=[e for e in r["events"] if e["id"] != "V3"]))
-    code, out = run(dispute)
+    code, out = run(dispute, *trusted(dispute))
     assert code == 1 and "INVALID  D3 U1: C1 is not checked against its hash after intake and before the use" in out
 
 
 def test_dispute_custody_starts_at_intake(dispute):
     edit(dispute, "evidence", lambda r: r.update(events=[e for e in r["events"] if e["carrier"] != "C1"]))
-    code, out = run(dispute)
+    code, out = run(dispute, *trusted(dispute))
     assert code == 1 and "INVALID  D2 C1: its events do not start with intake" in out
 
 
 def test_dispute_custody_has_no_gaps(dispute):
     edit(dispute, "evidence", lambda r: find(r["events"], "V3").update(by="P2"))
-    code, out = run(dispute)
+    code, out = run(dispute, *trusted(dispute))
     assert code == 1 and "INVALID  D2 V3 on C1 is by P2, while P1 holds it" in out
 
 
 def test_dispute_registers_every_file(dispute):
     (dispute / "data" / "stray.txt").write_text("stray\n")
-    code, out = run(dispute)
+    code, out = run(dispute, *trusted(dispute))
     assert code == 1 and "INVALID  D1 data/stray.txt is in the case and no carrier names it" in out
 
 
 def test_dispute_token_covers_the_manifest(dispute):
     with open(dispute / "manifest-sha256.txt", "a") as manifest:
         manifest.write("0" * 64 + "  data/other.txt\n")
-    code, out = run(dispute)
+    code, out = run(dispute, *trusted(dispute))
     assert code == 1 and "INVALID  D4 the time-stamp token is not over this manifest" in out
+
+
+def test_dispute_needs_an_authority_named_from_outside(dispute):
+    code, out = run(dispute)
+    assert code == 1 and "D4 the time-stamp token is not verified" in out
+
+
+def test_dispute_refuses_a_certificate_kept_in_the_case(dispute):
+    inside = dispute / "tsa.crt"
+    inside.write_bytes((dispute.parent / "authority.pem").read_bytes())
+    code, out = run(dispute, "--ca", str(inside))
+    assert code == 1 and "lies in the case folder" in out
+
+
+def test_dispute_refuses_a_stamp_from_another_authority(dispute, tmp_path):
+    other = tmp_path / "elsewhere" / "other"
+    other.mkdir(parents=True)
+    (other / "m").write_text("another manifest\n")
+    if tsa(other, other / "m") is None:
+        pytest.skip("openssl cannot act as a test time-stamping authority here")
+    code, out = run(dispute, "--ca", str(other / "tsa.crt"))
+    assert code == 1 and "does not verify against that authority" in out
+
+
+def test_dispute_stamp_must_come_before_the_conclusions(dispute):
+    edit(dispute, "case", lambda r: r.update(concluded_at="2026-12-03"))
+    code, out = run(dispute, *trusted(dispute))
+    assert code == 1 and "after the conclusions" in out
 
 
 def test_dispute_stays_out_of_a_repository_with_a_remote(dispute):
     subprocess.run(["git", "init", "-q", str(dispute)], check=True)
     subprocess.run(["git", "-C", str(dispute), "remote", "add", "origin", "https://example.invalid/x.git"], check=True)
-    code, out = run(dispute)
+    code, out = run(dispute, *trusted(dispute))
     assert code == 1 and "INVALID  D7 the case sits in a git repository with a remote (origin)" in out

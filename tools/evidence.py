@@ -14,6 +14,8 @@ from calendar import monthrange
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import event as e
+
 CLOSED = {"confidential", "privileged", "personal"}
 COUNTING = {"pass", "degrade"}
 HASHED = {"file", "folder", "record"}
@@ -55,6 +57,14 @@ def span(value):
     return start.replace(tzinfo=timezone.utc) - timedelta(hours=14), end.replace(tzinfo=timezone.utc) + timedelta(hours=12)
 
 
+def _duration(delta):
+    """A gap in words: days and hours, or hours and minutes."""
+    hours, rest = divmod(int(delta.total_seconds()), 3600)
+    if hours >= 48:
+        return f"{hours // 24} days {hours % 24} h"
+    return f"{hours} h {rest // 60} min"
+
+
 def before(a, b):
     """a is wholly before b."""
     return span(a)[1] <= span(b)[0]
@@ -88,8 +98,8 @@ def by_id(records):
 
 
 class Case:
-    def __init__(self, folder, case, evidence, acts=(), excerpts=(), claims=(), uses=(), findings=()):
-        self.folder, self.case = Path(folder), case
+    def __init__(self, folder, case, evidence, acts=(), excerpts=(), claims=(), uses=(), findings=(), ca=None):
+        self.folder, self.case, self.ca = Path(folder), case, ca
         self.evidence = evidence
         self.actors = by_id(evidence["actors"])
         self.carriers = by_id(evidence["carriers"])
@@ -243,7 +253,7 @@ def hard(c):
         to_priced = use["target"] in c.findings and c.moves_price(use["target"])
         if (to_claim or to_priced) and "disposition" not in use:
             what = "supports or refutes a claim" if to_claim else "bears on a finding that goes into the price"
-            errors.append(f"H6 {uid} {what} and has no disposition")
+            errors.append(f"H2 {uid} {what} and has no disposition")
 
     # 3. Every file has its sha256, and a file kept in the case hashes to it.
     # A carrier we looked at and hold no copy of has no hash of ours: it says who holds it instead.
@@ -462,35 +472,41 @@ def dispute(c):
         elif max(checks, key=lambda e: span(e["at"])[0])["outcome"] != "success":
             errors.append(f"D3 {uid}: the last hash check of {cid} before the use failed")
 
-    # D4. An RFC 3161 time-stamp token over the manifest.
+    # D4. An RFC 3161 time-stamp token over the manifest, verified against an authority the reader trusts for a
+    # reason outside the case, as at the time in the token; and no later than the conclusions it is to support.
     token = c.folder / stamp.get("token", "manifest.tsr")
     if not token.exists():
         errors.append(f"D4 the time-stamp token {token.name} is not in the case")
     elif manifest.exists():
-        if shutil.which("openssl") is None:
-            notes.append("D4 the time-stamp token is present and not verified here: openssl is not installed")
+        try:
+            over, when = e.stamped(token.read_bytes())
+        except e.FormatError as error:
+            errors.append(f"D4 the time-stamp token cannot be read: {error}")
         else:
-            text = subprocess.run(["openssl", "ts", "-reply", "-in", str(token), "-text"],
-                                  capture_output=True, text=True).stdout
-            lines = text.split("Message data:", 1)[-1].splitlines()[1:]
-            data = []
-            for line in lines:
-                row = re.match(r"^\s+[0-9a-f]{4} - (.{47})", line + " " * 47)
-                if not row:
-                    break
-                data += re.findall(r"[0-9a-f]{2}", row.group(1))
-            hexes = "".join(data)
-            if "sha256" not in text.lower():
-                errors.append("D4 the time-stamp token does not use sha256")
-            elif hexes != sha256_file(manifest):
+            if over.hex() != sha256_file(manifest):
                 errors.append("D4 the time-stamp token is not over this manifest")
-            if "ca" in stamp:
-                verified = subprocess.run(["openssl", "ts", "-verify", "-data", str(manifest), "-in", str(token),
-                                           "-CAfile", str(c.folder / stamp["ca"])], capture_output=True, text=True)
-                if "Verification: OK" not in verified.stdout:
-                    errors.append("D4 the time-stamp token does not verify against its authority's certificate")
-            else:
-                notes.append("D4 the time-stamp token matches the manifest; no authority certificate is given to verify it")
+            if c.ca is None:
+                errors.append("D4 the time-stamp token is not verified: name the certificate of an authority you trust "
+                              "with --ca; a certificate kept in the case proves nothing")
+            elif Path(c.ca).resolve().is_relative_to(c.folder.resolve()):
+                errors.append("D4 the authority's certificate lies in the case folder, and a certificate that comes with "
+                              "the case proves nothing: give one from outside it with --ca")
+            elif shutil.which("openssl") is None:
+                errors.append("D4 the time-stamp token cannot be verified here: openssl is not installed")
+            elif not e.vouched(manifest.read_bytes(), token.read_bytes(), c.ca, when):
+                errors.append("D4 the time-stamp token does not verify against that authority as at its own time")
+            stamped_at = datetime.fromisoformat(when.replace("Z", "+00:00"))
+            concluded = c.case.get("concluded_at")
+            if concluded and stamped_at >= span(concluded)[1]:
+                errors.append(f"D4 the manifest was stamped at {when}, after the conclusions of {concluded}: the hashes "
+                              "they rest on were the examiner's word until then")
+            intakes = [ev_ for ev_ in c.events if ev_["type"] == "ingestion"]
+            if intakes:
+                last = max(intakes, key=lambda ev_: span(ev_["at"])[0])
+                gap = stamped_at - span(last["at"])[0]
+                if gap > timedelta(0):
+                    notes.append(f"D4 the manifest was stamped {_duration(gap)} after the last intake, {last['id']} of "
+                                 f"{last['carrier']}: until then its hashes rested on the examiner's word")
 
     # D5. Every tool names its version.
     def versioned(tool):

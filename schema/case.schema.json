@@ -22,8 +22,7 @@
       "type": "object", "required": ["manifest", "token"], "additionalProperties": false,
       "properties": {
         "manifest": {"type": "string", "minLength": 1},
-        "token": {"type": "string", "minLength": 1},
-        "ca": {"type": "string", "minLength": 1, "description": "The time-stamping authority's certificate chain, to verify the token against."}
+        "token": {"type": "string", "minLength": 1}
       }
     }
   },

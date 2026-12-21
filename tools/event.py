@@ -8,6 +8,8 @@ import base64
 import hashlib
 import json
 import re
+import subprocess
+import tempfile
 import unicodedata
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -293,7 +295,11 @@ def key_id(der):
 
 
 def sign(private, digest):
+    """Always the low S of the two that hold: a signature written here has one form. Readers of edition 1.2 still
+    take the high S of journals written before, which is safe because trees and points are over ids, never over
+    signatures: the other form of a signature changes no event and no root."""
     r, s = decode_dss_signature(private.sign(raw(digest), ec.ECDSA(hashes.SHA256())))
+    s = min(s, P256_ORDER - s)
     return {"alg": "ES256", "key": key_id(spki(private.public_key())),
             "sig": b64(r.to_bytes(32, "big") + s.to_bytes(32, "big"))}
 
@@ -469,7 +475,29 @@ def stamped(token):
     return _der(digest, 0x04)[0], when
 
 
-def day_after(moment):
-    """The same time a day later."""
-    later = datetime.fromisoformat(moment.replace("Z", "+00:00")) + timedelta(days=1)
+# How far a point may be dated after its own time-stamp before its clock is taken to be wrong: the skew of an
+# honest clock, not a day in which a history could be written again.
+SKEW = timedelta(minutes=5)
+
+
+def skew_after(moment):
+    """The latest time a point stamped at this moment may carry."""
+    later = datetime.fromisoformat(moment.replace("Z", "+00:00")) + SKEW
     return later.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def vouched(data, token, ca, when=None):
+    """Whether the token over these bytes was signed by the authority whose certificate this is. With the
+    token's own time, the chain is checked as at that time, so that a stamp outlives its authority's
+    certificate."""
+    with tempfile.TemporaryDirectory() as folder:
+        (Path(folder) / "p").write_bytes(data)
+        (Path(folder) / "t").write_bytes(token)
+        command = ["openssl", "ts", "-verify", "-data", f"{folder}/p", "-in", f"{folder}/t", "-CAfile", str(ca)]
+        if when is not None:
+            at = int(datetime.fromisoformat(when.replace("Z", "+00:00")).timestamp())
+            command += ["-attime", str(at)]
+        run = subprocess.run(command, capture_output=True, text=True)
+        if when is not None and "attime" in run.stderr and "Verification: OK" not in run.stdout:
+            run = subprocess.run(command[:-2], capture_output=True, text=True)  # an openssl without -attime
+    return "Verification: OK" in run.stdout

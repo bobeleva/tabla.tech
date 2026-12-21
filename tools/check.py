@@ -2,6 +2,8 @@
 deal with a memo, every figure and list the memo derives rebuilt from the records and compared.
 
     python tools/check.py deals/bletchley
+    python tools/check.py CASE --ca AUTHORITY.pem     a dispute: the certificate of the time-stamping authority
+                                                       you trust, from outside the case
 
 Exit code 0 when the records are valid, no hard check fails and every rebuilt value equals the stated
 one; 1 otherwise. Notes never fail the run.
@@ -168,14 +170,14 @@ def run_rate_cost(finding, params):
     return rate.get("cost")
 
 
-def evaluate(deal):
+def evaluate(deal, ca=None):
     """Every check on a case: what does not fit the schema, or else the case, its failed hard checks, the
     report of rebuilt values, and the notes."""
     errors, records = structure_errors(deal)
     if errors:
         return errors, None, [], Report(), []
     case = ev.Case(deal, records["case"], records["evidence"], records.get("acts"), records.get("excerpts"),
-                   records.get("claims"), records.get("uses"), records.get("findings"))
+                   records.get("claims"), records.get("uses"), records.get("findings"), ca=ca)
     hard_errors, notes = ev.check(case)
     report = Report()
     if ev.references(case):
@@ -189,8 +191,8 @@ def evaluate(deal):
     return [], case, hard_errors, report, notes
 
 
-def main(deal):
-    errors, case, hard_errors, report, notes = evaluate(deal)
+def main(deal, ca=None):
+    errors, case, hard_errors, report, notes = evaluate(deal, ca)
     if errors:
         print(f"{deal.name}: the records do not fit the schema")
         for line in errors:
@@ -362,4 +364,9 @@ def rebuild(deal, records, case, report):
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1])))
+    import argparse
+    parser = argparse.ArgumentParser(description="Check a case and rebuild what its memo derives.")
+    parser.add_argument("case")
+    parser.add_argument("--ca", help="the certificate of the time-stamping authority you trust, kept outside the case")
+    arguments = parser.parse_args()
+    sys.exit(main(Path(arguments.case), arguments.ca))

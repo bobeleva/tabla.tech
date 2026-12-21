@@ -1185,3 +1185,114 @@ def test_whatever_was_written_is_read_again(tmp_path, seed, monkeypatch):
         both(path)
         assert journal.verify(tmp_path / "team.jsonl", earlier=path)[2] == [], path
     assert refused < 90
+
+
+def test_a_signature_is_written_with_its_low_s():
+    key = e.new_key()
+    for n in range(64):
+        digest = e.name(e.h("test", str(n).encode()))
+        sig = e.unb64(e.sign(key, digest)["sig"])
+        assert int.from_bytes(sig[32:], "big") <= e.P256_ORDER // 2
+        assert e.signed(key.public_key(), digest, e.sign(key, digest))
+
+
+# Time-stamps asked for over HTTP, and journals cut behind the program.
+
+class Authority:
+    """A throwaway time-stamping authority that answers over HTTP, as RFC 3161 section 3.4 says."""
+
+    def __init__(self, folder):
+        import http.server
+        import threading
+        self.folder, self.kind = folder, "application/timestamp-reply"
+        folder.mkdir()
+        (folder / "tsa.cnf").write_text(
+            "[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=tabla test TSA over HTTP\n"
+            "[ext]\nbasicConstraints=critical,CA:false\nextendedKeyUsage=critical,timeStamping\nkeyUsage=critical,digitalSignature\n"
+            "[tsa]\ndefault_tsa=t\n[t]\nserial=./serial\nsigner_cert=./tsa.crt\nsigner_key=./tsa.key\nsigner_digest=sha256\n"
+            "default_policy=1.2.3.4.1\ndigests=sha256\nordering=no\ntsa_name=no\ness_cert_id_chain=no\ness_cert_id_alg=sha256\n")
+        (folder / "serial").write_text("01\n")
+        made = subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "tsa.key", "-out", "tsa.crt",
+                               "-days", "2", "-config", "tsa.cnf", "-extensions", "ext"], cwd=folder, capture_output=True)
+        if shutil.which("openssl") is None or made.returncode:
+            pytest.skip("openssl cannot act as a test time-stamping authority here")
+        self.ca = folder / "tsa.crt"
+        outer = self
+
+        class Answer(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                (folder / "q.tsq").write_bytes(self.rfile.read(int(self.headers["Content-Length"])))
+                subprocess.run(["openssl", "ts", "-reply", "-queryfile", "q.tsq", "-config", "tsa.cnf", "-section", "t",
+                                "-out", "r.tsr"], cwd=folder, capture_output=True, check=True)
+                body = (folder / "r.tsr").read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", outer.kind)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Answer)
+        self.url = f"http://127.0.0.1:{self.server.server_port}/"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+@pytest.fixture
+def authority(tmp_path):
+    a = Authority(tmp_path / "authority")
+    yield a
+    a.server.shutdown()
+
+
+def test_a_point_is_stamped_by_asking_the_authority(store, case, authority, tmp_path):
+    store.put(case, "request", {"area": "Code"}, record=rid(5))
+    point = store.point()
+    store.stamp_from(point["seq"], authority.url, authority.ca)
+    store.export(case, "client", tmp_path / "1.jsonl", at=point["seq"])
+    errors, notes = journal.verify(tmp_path / "1.jsonl", authority.ca)[2:]
+    assert not errors and any("everything here existed by" in n for n in notes)
+
+
+def test_an_export_goes_out_under_a_new_stamped_point(store, case, authority, tmp_path):
+    store.put(case, "request", {"area": "Code"}, record=rid(5))
+    store.export(case, "client", tmp_path / "1.jsonl", tsa=authority.url, ca=authority.ca)
+    errors, notes = journal.verify(tmp_path / "1.jsonl", authority.ca)[2:]
+    assert not errors and any("everything here existed by" in n for n in notes)
+
+
+def test_an_authority_that_answers_something_else_stamps_nothing(store, case, authority, tmp_path):
+    authority.kind = "text/html"
+    store.put(case, "request", {"area": "Code"}, record=rid(5))
+    with pytest.raises(RuleError, match="is made and is not stamped"):
+        store.export(case, "client", tmp_path / "1.jsonl", tsa=authority.url, ca=authority.ca)
+    assert not (tmp_path / "1.jsonl").exists()
+
+
+def test_a_journal_cut_behind_the_program_is_found(tmp_path):
+    store = journal.Store(tmp_path / "store")
+    case = store.open_case("A small deal", {"name": "Examiner", "kind": "person"}, sample=True)[0]
+    store.put(case, "request", {"area": "Code"}, record=rid(5))
+    store.point()
+    store.close()
+    db = sqlite3.connect(tmp_path / "store" / "journal.sqlite")
+    db.execute("DROP TRIGGER events_stay")
+    db.execute("DELETE FROM events WHERE seq = (SELECT max(seq) FROM events WHERE stream = 'conf') AND stream = 'conf'")
+    db.commit()
+    db.close()
+    again = journal.Store(tmp_path / "store")
+    assert any("fewer than" in line for line in again.held())
+    with pytest.raises(RuleError, match="not what the last point holds"):
+        again.export(case, "team", tmp_path / "1.jsonl")
+    assert journal.main(["check", str(tmp_path / "store")]) == 1
+
+
+def test_an_export_that_would_not_verify_is_not_given(store, case, tmp_path, monkeypatch):
+    store.put(case, "request", {"area": "Code"}, record=rid(5))
+    monkeypatch.setattr(journal, "verify", lambda path, ca=None, earlier=None: (None, None, ["made up for the test"], []))
+    before = len(store.state(case).events)
+    with pytest.raises(RuleError, match="does not verify, and is not given"):
+        store.export(case, "client", tmp_path / "1.jsonl")
+    monkeypatch.undo()
+    assert not (tmp_path / "1.jsonl").exists() and len(store.state(case).events) == before

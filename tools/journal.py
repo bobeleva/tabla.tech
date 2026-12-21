@@ -439,6 +439,23 @@ class Store:
 
     # Points and exports.
 
+    def held(self):
+        """What the journals no longer hold of the last point: a journal shorter than it was, or other events at
+        its head. Nobody can do this through the program; it is what a hand on the database file leaves."""
+        last = self.db.execute("SELECT max(seq) FROM points").fetchone()[0]
+        if last is None:
+            return []
+        wrong = []
+        for c, b, s_, size, tree in self.db.execute("SELECT case_id, branch, stream, size, root FROM heads WHERE point = ?",
+                                                    (last,)):
+            ids = [e.raw(i) for i, in self.db.execute("SELECT id FROM events WHERE case_id=? AND branch=? AND stream=? "
+                                                      "ORDER BY seq LIMIT ?", (c, b, s_, size))]
+            if len(ids) < size:
+                wrong.append(f"{s_} holds {len(ids)} events, fewer than the {size} point {last} holds")
+            elif e.root([e.leaf(i) for i in ids]) != tree:
+                wrong.append(f"{s_} is not the journal point {last} holds: its first {size} events differ")
+        return wrong
+
     def point(self):
         """One root over the heads of every journal here. Each head goes in under fresh salt, in an order only
         this deployment can compute, so the root says neither how many events there are nor whose."""
@@ -470,6 +487,17 @@ class Store:
                                 [(point["seq"], place, *head) for place, head in enumerate(heads)])
         return point
 
+    def stamp_from(self, seq, url, ca):
+        """Ask the authority at this address for a token over a point, and keep it once it verifies."""
+        data, = self.db.execute("SELECT point FROM points WHERE seq = ?", (seq,)).fetchone()
+        try:
+            token = ask_authority(data, url)
+        except (OSError, ValueError) as error:
+            raise RuleError(f"point {seq} is made and is not stamped: {url} did not answer ({error}); stamp it later "
+                            f"with point --token") from error
+        self.stamp(seq, token, ca)
+        return e.stamped(token)[1]
+
     def stamp(self, seq, token, ca):
         """Keep the RFC 3161 token an authority gave over a point, once openssl has verified it against the
         authority's certificate: a point takes one token, and for good."""
@@ -479,21 +507,29 @@ class Store:
         data = row[0]
         if e.stamped(token)[0] != hashlib.sha256(data).digest():
             raise RuleError("the token is not over this point")
-        if not vouched(data, token, ca):
+        when = e.stamped(token)[1]
+        if e.parse(data)["at"] > e.skew_after(when):
+            raise RuleError(f"the point is dated after its own time-stamp, {when}: the clock that wrote it is wrong")
+        if not vouched(data, token, ca, when):
             raise RuleError("the token does not verify against that authority")
         self.db.execute("UPDATE points SET token = ? WHERE seq = ?", (token, seq))
 
-    def export(self, case, recipient, path, opened=None, at=None):
+    def export(self, case, recipient, path, opened=None, at=None, tsa=None, ca=None):
         """Everything one recipient may read, as one file, and the event that says so. The file is made at a
         new point, or at an earlier one, `at`: that is how a point stamped since goes out with its token."""
         path, opened = Path(path), opened or {}
         if path.exists():
             raise RuleError(f"{path} is there already")
         part = path.with_name(f".{path.name}.part")
+        broken = self.held()
+        if broken:
+            raise RuleError("the journals are not what the last point holds: " + "; ".join(broken))
         with self.command():
             state = self.state(case)
             if at is None:
                 at = self.point()["seq"]
+                if tsa:
+                    self.stamp_from(at, tsa, ca)
             sizes = {s: n for s, n in self.db.execute("SELECT stream, size FROM heads WHERE point = ? AND case_id = ?", (at, case))}
             if not sizes:
                 raise RuleError(f"the case is not under point {at}")
@@ -523,6 +559,9 @@ class Store:
                     handle.write(data)
                     handle.flush()
                     os.fsync(handle.fileno())
+                wrong = verify(part, ca)[2]
+                if wrong:
+                    raise RuleError(f"the file this export would give does not verify, and is not given: {wrong[0]}")
                 self.append(case, "log", "export", {
                     "recipient": recipient, "streams": streams, "point": digest, "sha256": hashlib.sha256(data).hexdigest(),
                     "withheld": [w["record"] for w in e.parse(lines[0])["withheld"]],
@@ -609,14 +648,27 @@ def replay(state, events):
     return errors
 
 
-def vouched(data, token, ca):
-    """Whether the token over these bytes was signed by the authority whose certificate this is."""
+def ask_authority(data, url, timeout=30):
+    """A token over these bytes from a time-stamping authority over HTTP (RFC 3161, section 3.4): the query is
+    made by openssl, sent as is, and the answer is kept as it came."""
+    import urllib.request
     with tempfile.TemporaryDirectory() as folder:
         (Path(folder) / "p").write_bytes(data)
-        (Path(folder) / "t").write_bytes(token)
-        run = subprocess.run(["openssl", "ts", "-verify", "-data", f"{folder}/p", "-in", f"{folder}/t", "-CAfile", str(ca)],
-                             capture_output=True, text=True)
-    return "Verification: OK" in run.stdout
+        made = subprocess.run(["openssl", "ts", "-query", "-data", f"{folder}/p", "-sha256", "-cert", "-out", f"{folder}/q"],
+                              capture_output=True, text=True)
+        if made.returncode:
+            raise ValueError("openssl could not make the query")
+        query = (Path(folder) / "q").read_bytes()
+    request = urllib.request.Request(url, data=query, headers={"Content-Type": "application/timestamp-query"})
+    with urllib.request.urlopen(request, timeout=timeout) as answer:
+        if answer.headers.get_content_type() != "application/timestamp-reply":
+            raise ValueError(f"the answer is {answer.headers.get_content_type()}, not a time-stamp reply")
+        return answer.read()
+
+
+def vouched(data, token, ca, when=None):
+    """Whether the token over these bytes was signed by the authority whose certificate this is, as at `when`."""
+    return e.vouched(data, token, ca, when)
 
 
 def verify(path, ca=None, earlier=None):
@@ -744,12 +796,12 @@ def _verify(path, ca):
         over, when = e.stamped(token)
         if over != hashlib.sha256(e.canonical(point)).digest():
             errors.append("the time-stamp is not over this point")
-        if point["at"] > e.day_after(when):
-            errors.append(f"the point is dated {point['at']}, more than a day after its own time-stamp, {when}")
+        if point["at"] > e.skew_after(when):
+            errors.append(f"the point is dated {point['at']}, more than five minutes after its own time-stamp, {when}")
         if ca is None:
             notes.append(f"the point carries what reads as a time-stamp of {when}; nobody has vouched for it yet: name the "
                          "certificate of its authority with --ca")
-        elif vouched(e.canonical(point), token, ca):
+        elif vouched(e.canonical(point), token, ca, when):
             notes.append(f"everything here existed by {when}, says the time-stamp of that authority")
         else:
             errors.append("the time-stamp does not verify against that authority")
@@ -783,10 +835,13 @@ def main(argv=None):
             command.add_argument(argument)
         if word == "point":
             command.add_argument("--token", help="an RFC 3161 response over the last point, or over --at")
-            command.add_argument("--ca", help="the certificate of the authority that gave it")
+            command.add_argument("--tsa", help="the address of a time-stamping authority to ask for a token over the new point")
+            command.add_argument("--ca", help="the certificate of the authority that gave it, from a source you trust")
             command.add_argument("--at", type=int)
         if word == "export":
             command.add_argument("--at", type=int, help="an earlier point, to send it with its token")
+            command.add_argument("--tsa", help="the address of a time-stamping authority: the new point goes out stamped")
+            command.add_argument("--ca", help="the certificate of that authority, from a source you trust")
             command.add_argument("--open", action="append", default=[], metavar="STREAM=GROUND",
                                  help="a stream given to this recipient by decision, and why")
         if word == "verify":
@@ -841,6 +896,8 @@ def main(argv=None):
             records.write(store.state(case), Path(args.folder), store)
         elif args.do == "check":
             passed, errors, notes = records.check(store, case)
+            broken = store.held()
+            errors, passed = errors + broken, passed and not broken
             print(f"{'passed' if passed else 'failed'}: {len(errors)} errors, {len(notes)} notes")
             for line in errors:
                 print("  INVALID  " + line)
@@ -848,9 +905,13 @@ def main(argv=None):
                 print(f"  NOTE     no event names the file {name}")
             return 0 if passed else 1
         elif args.do == "point":
-            if args.token and not args.ca:
+            if (args.token or args.tsa) and not args.ca:
                 raise RuleError("a point takes one token, and for good: name the authority's certificate with --ca")
-            if args.token:
+            if args.tsa:
+                point = store.point()
+                when = store.stamp_from(point["seq"], args.tsa, args.ca)
+                print(f"point {point['seq']} stamped by {args.tsa} at {when}")
+            elif args.token:
                 seq = args.at
                 if seq is None:
                     seq, = store.db.execute("SELECT max(seq) FROM points").fetchone()
@@ -859,7 +920,9 @@ def main(argv=None):
                 sys.stdout.buffer.write(e.canonical(store.point()))
         elif args.do == "export":
             opened = dict(item.split("=", 1) if "=" in item else (item, "") for item in args.open)
-            print("given: " + ", ".join(store.export(case, args.recipient, args.file, opened, args.at)))
+            if args.tsa and not args.ca:
+                raise RuleError("name the certificate of that authority with --ca")
+            print("given: " + ", ".join(store.export(case, args.recipient, args.file, opened, args.at, args.tsa, args.ca)))
         return 0
     except (RuleError, e.FormatError, OSError, sqlite3.Error) as error:
         print(f"refused: {printable(str(error))}")

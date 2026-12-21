@@ -252,7 +252,7 @@ export function verifyFile(bytes) {
   const stamp = "token" in pointed ? stamped(base(pointed.token)) : undefined;
   if (stamp) {
     say(stamp.digest.equals(sha(write(point))), "the time-stamp is not over this point");
-    say(moment(point.at) <= moment(stamp.when) + 86400000, "the point is dated more than a day after its own time-stamp");
+    say(moment(point.at) <= moment(stamp.when) + 300000, "the point is dated more than five minutes after its own time-stamp");
   }
   for (const s of pack.streams) say(reads(pack.recipient, s) !== "n", `${s} is never given to ${pack.recipient}`);
   const absent = Object.keys(READS).filter((s) => reads(pack.recipient, s) === "y" && !pack.streams.includes(s));

@@ -164,7 +164,9 @@ def files():
             ("a time-stamp that is not signed data", False, small, with_token(kind="2a864886f70d010701")),
             ("a time-stamp over SHA-1", False, small, with_token(hash_="2b0e03021a")),
             ("a time-stamp with a byte after it", False, small, with_token(more=b"\0")), ("a time-stamp without its length", False, small, endless),
-            ("a point dated more than a day after its time-stamp", False, small, with_token(time=b"20261218105959Z")),
+            ("a point dated more than five minutes after its time-stamp", False, small, with_token(time=b"20261218105959Z")),
+            ("a point dated ten minutes after its time-stamp", False, small, with_token(time=b"20261219105000Z")),
+            ("a point dated four minutes after its time-stamp", True, small, with_token(time=b"20261219105600Z")),
             ("rubbish for a time-stamp", False, small, line(1, token="AAAA")), ("a salt without its content", False, small, lambda x: x[-1].pop("body")),
             ("a point that names one before it, and is the first", False, small, lambda x: x[1]["point"].update(prev="sha256:" + "0" * 64))):
         f = Forge()

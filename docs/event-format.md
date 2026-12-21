@@ -245,8 +245,22 @@ The point goes to the authority and its answer comes back later, when there may 
 `seq` of the one that was sent. The store keeps a token only once openssl has verified it, because a point takes
 one, and for good. `export --at` then makes a file at that point, with its token.
 
-A token is read as strict DER: granted, signed by somebody, a TSTInfo over SHA-256 with its time in UTC. A
-point dated more than a day after its own token is refused: its clock was wrong.
+Or the program asks the authority itself, over HTTP as RFC 3161 says, and keeps the token once openssl has
+verified it:
+
+```
+python tools/journal.py point STORE --tsa https://tsa.example --ca authority.pem
+python tools/journal.py export STORE client report.jsonl --tsa https://tsa.example --ca authority.pem
+```
+
+`export --tsa` makes a new point, has it stamped and sends the file at that point; before it writes the file,
+it checks that every journal still ends where the last point saw it, and it reads the file back with the
+first reader before it records the export.
+
+A token is read as strict DER: granted, signed by somebody, a TSTInfo over SHA-256 with its time in UTC. It is
+verified against the authority's certificate as at the token's own time, so it still verifies after that
+certificate has expired. A point dated more than five minutes after its own token is refused: its clock was
+wrong.
 
 `recorded_at` is what the writer's clock said. Only the token proves that an event existed by a certain time,
 and only if the authority is one the reader trusts for a reason outside the file. A certificate that comes
@@ -383,6 +397,11 @@ And on a second pass, over the answers to the first:
 - The dispute set still reads its manifest and token from the folder of the case, not from a point, so a dispute
   is checked in its folder and `journal.py check` refuses it.
 - Nothing stops a clock that ran ahead: every later event is dated after it. A time-stamp shows it, for a point
-  dated more than a day after its token is refused.
+  dated more than five minutes after its token is refused.
+- Signatures are written with the low S. Readers of this edition still take the high S, which journals
+  written before carry; trees and points cover ids, not signatures, so the other form changes nothing they
+  hold. The next edition refuses it.
+- A token is verified against the certificate the reader names, as at the token's time; the chain and its
+  revocation status at that time are not kept with the point yet.
 - A `merged` field, other branches and the kinds that come with them are refused, not skipped.
 - PostgreSQL. The store is SQLite.
