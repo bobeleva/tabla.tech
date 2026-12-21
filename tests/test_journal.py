@@ -1378,3 +1378,27 @@ def test_an_openssl_that_cannot_check_as_at_a_time_is_refused(store, case, autho
     monkeypatch.setenv("PATH", f"{shim}:{__import__('os').environ['PATH']}")
     errors = journal.verify(tmp_path / "1.jsonl", authority.ca)[2]
     assert any("-attime" in line for line in errors)
+
+
+def test_an_export_the_second_reader_refuses_is_not_given(store, case, tmp_path, monkeypatch):
+    store.put(case, "request", {"area": "Code"}, record=rid(5))
+    monkeypatch.setattr(journal, "_second_reader", lambda path: ["the second reader: made up for the test"])
+    with pytest.raises(RuleError, match="the second reader: made up"):
+        store.export(case, "client", tmp_path / "1.jsonl")
+    monkeypatch.undo()
+    assert journal._second_reader(tmp_path / "missing.jsonl") != [] if shutil.which("node") else True
+
+
+def test_a_hold_is_set_and_released_from_the_command_line(tmp_path, capsys):
+    store = journal.Store(tmp_path / "store")
+    case = store.open_case("A small deal", {"name": "Examiner", "kind": "person"}, sample=True)[0]
+    store.put(case, "request", {"area": "Code"}, record=rid(5))
+    store.close()
+    assert journal.main(["hold", str(tmp_path / "store"), "--ground", "a claim is in contemplation"]) == 0
+    held = capsys.readouterr().out.split("(")[1].rstrip(")\n")
+    again = journal.Store(tmp_path / "store")
+    with pytest.raises(RuleError):
+        again.erase(case, [rid(5)], "the NDA")
+    again.close()
+    assert journal.main(["release", str(tmp_path / "store"), held[7:19], "--ground", "settled"]) == 0
+    journal.Store(tmp_path / "store").erase(case, [rid(5)], "the NDA")

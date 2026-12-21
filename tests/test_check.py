@@ -335,3 +335,19 @@ def test_dispute_stays_out_of_a_repository_with_a_remote(dispute):
     subprocess.run(["git", "-C", str(dispute), "remote", "add", "origin", "https://example.invalid/x.git"], check=True)
     code, out = run(dispute, *trusted(dispute))
     assert code == 1 and "INVALID  D7 the case sits in a git repository with a remote (origin)" in out
+
+
+@pytest.mark.parametrize("tool, good", [("shasum 6.02", True), ("git a1b2c3d", True), ("sha256sum v9.4", True),
+                                        ("skopeo @sha256:" + "a" * 64, True), ("shasum", False), ("shasum 6", False),
+                                        ("6.02", False), ("shasum version 2026", False)])
+def test_dispute_a_tool_names_its_build(dispute, tool, good):
+    edit(dispute, "evidence", lambda r: find(r["events"], "V3").update(tool=tool))
+    code, out = run(dispute, *trusted(dispute))
+    assert ("D5 V3 names no tool and version" in out) is not good
+
+
+def test_dispute_a_date_without_a_zone_is_read_where_it_ends_first(dispute):
+    yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).date().isoformat()
+    edit(dispute, "case", lambda r: r.update(concluded_at=yesterday))
+    code, out = run(dispute, *trusted(dispute))
+    assert code == 1 and "read in the earliest zone, since the case names none" in out

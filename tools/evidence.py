@@ -17,6 +17,7 @@ from pathlib import Path
 import event as e
 
 CLOSED = {"confidential", "privileged", "personal"}
+VERSION = r"(?<![\w.])v?\d+(?:\.\d+)+(?:[-+][\w.]+)?(?![\w.])|\b[0-9a-f]{7,40}\b|sha256:[0-9a-f]{64}"
 COUNTING = {"pass", "degrade"}
 HASHED = {"file", "folder", "record"}
 PARTIES = {"seller", "claimant", "respondent"}
@@ -501,9 +502,12 @@ def dispute(c):
                     errors.append(f"D4 the time-stamp token is not checked: {error}")
             stamped_at = datetime.fromisoformat(when.replace("Z", "+00:00"))
             concluded = c.case.get("concluded_at")
-            if concluded and stamped_at >= span(concluded)[1]:
-                errors.append(f"D4 the manifest was stamped at {when}, after the conclusions of {concluded}: the hashes "
-                              "they rest on were the examiner's word until then")
+            # Without a zone a date may end anywhere from 14 hours before UTC midnight to 12 after: take the earliest.
+            deadline = span(concluded)[1] - (timedelta(0) if c.case.get("zone") else timedelta(hours=26)) if concluded else None
+            if deadline and stamped_at >= deadline:
+                errors.append(f"D4 the manifest was stamped at {when}, after the conclusions of {concluded}"
+                              + ("" if c.case.get("zone") else ", read in the earliest zone, since the case names none")
+                              + ": the hashes they rest on were the examiner's word until then")
             intakes = [ev_ for ev_ in c.events if ev_["type"] == "ingestion"]
             if intakes:
                 last = max(intakes, key=lambda ev_: span(ev_["at"])[0])
@@ -514,7 +518,9 @@ def dispute(c):
 
     # D5. Every tool names its version.
     def versioned(tool):
-        return bool(re.search(r"\d", tool or ""))
+        """A name and a version that says which build: 1.2 or 1.2.3, a commit, or a digest; not any digit."""
+        name = re.sub(VERSION, "", tool or "").strip(" @:-,;()")
+        return bool(name) and bool(re.search(VERSION, tool or ""))
     for cid, carrier in c.carriers.items():
         derived = carrier.get("derived_from", {})
         if "carrier" in derived and not versioned(derived.get("tool")):

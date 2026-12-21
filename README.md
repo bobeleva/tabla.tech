@@ -94,9 +94,9 @@ Next:
   the default table: a privileged stream left out of a file on purpose, and said to be; without prejudice
   material given to a court by decision, as on costs; exports for disclosure, with native files, a load file
   (DAT/OPT) and a privilege log.
-- A dispute is not put under a hold when it is opened, and the command line has no `hold`: until both, erase
-  nothing in a case that may come to court, where, in England and Wales, the duty to preserve begins once
-  proceedings are in contemplation (PD 57AD, paragraphs 3.1 and 4).
+- A dispute is not put under a hold when it is opened: until it is, set one first (`journal.py hold STORE
+  --ground …`) and erase nothing in a case that may come to court, where, in England and Wales, the duty to
+  preserve begins once proceedings are in contemplation (PD 57AD, paragraphs 3.1 and 4).
 - A stream is a label, not a decision on privilege: each closed record will carry its ground, its lawyer and a
   review status, and a record that relies on a closed excerpt will lie in that excerpt's stream.
 - Some fields that are never erased (the case's title, a device's name, the ground of a hold or an erasure)

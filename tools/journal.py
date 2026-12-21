@@ -584,7 +584,7 @@ class Store:
                     handle.write(data)
                     handle.flush()
                     os.fsync(handle.fileno())
-                wrong = verify(part, ca)[2]
+                wrong = verify(part, ca)[2] + _second_reader(part)
                 if wrong:
                     raise RuleError(f"the file this export would give does not verify, and is not given: {wrong[0]}")
                 self.append(case, "log", "export", {
@@ -675,6 +675,18 @@ def replay(state, events):
     if opening:
         errors.append("the key that opened the case was never declared")
     return errors
+
+
+def _second_reader(path):
+    """What the second reader finds wrong in a file, when node and the reader are here; nothing otherwise."""
+    reader = Path(__file__).resolve().parent.parent / "verify" / "verify.mjs"
+    if not shutil.which("node") or not reader.exists():
+        return []
+    run = subprocess.run(["node", str(reader), str(path)], capture_output=True, text=True)
+    lines = [line.split("WRONG", 1)[1].strip() for line in run.stdout.splitlines() if "WRONG" in line]
+    if run.returncode and not lines:
+        lines = [run.stdout.strip() or run.stderr.strip() or "the second reader refused it"]
+    return [f"the second reader: {line}" for line in lines]
 
 
 def ask_authority(data, url, timeout=30):
@@ -883,7 +895,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="journal.py", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="do", required=True)
     for word, arguments in {"import": ("case", "store"), "log": ("store",), "check": ("store",), "point": ("store",),
-                            "export": ("store", "recipient", "file"), "verify": ("file",), "project": ("what", "folder")}.items():
+                            "export": ("store", "recipient", "file"), "verify": ("file",), "project": ("what", "folder"),
+                            "hold": ("store",), "release": ("store", "hold")}.items():
         command = sub.add_parser(word)
         for argument in arguments:
             command.add_argument(argument)
@@ -898,6 +911,8 @@ def main(argv=None):
             command.add_argument("--ca", help="the certificate of that authority, from a source you trust")
             command.add_argument("--open", action="append", default=[], metavar="STREAM=GROUND",
                                  help="a stream given to this recipient by decision, and why")
+        if word in ("hold", "release"):
+            command.add_argument("--ground", required=True, help="why: the proceedings in contemplation, or what ended them")
         if word == "verify":
             command.add_argument("--ca", help="the certificate of the time-stamping authority, from a source you trust")
             command.add_argument("--earlier", help="a file of the same case you were given before")
@@ -948,6 +963,16 @@ def main(argv=None):
                       + ("" if body is not None else "  erased"))
         elif args.do == "project":
             records.write(store.state(case), Path(args.folder), store)
+        elif args.do == "hold":
+            event = store.hold(case, args.ground)
+            print(f"held: nothing in this case is erased until it is released ({event})")
+        elif args.do == "release":
+            holds = [d for d, (h, b) in store.state(case).events.items() if h["kind"] == "hold.set" and d.startswith(args.hold)
+                     or h["kind"] == "hold.set" and d[7:].startswith(args.hold)]
+            if len(holds) != 1:
+                raise RuleError(f"{args.hold} names {len(holds)} holds; give more of its id, as `log` prints it")
+            store.release(case, holds[0], args.ground)
+            print(f"released {holds[0]}")
         elif args.do == "check":
             passed, errors, notes = records.check(store, case)
             broken = store.held()
