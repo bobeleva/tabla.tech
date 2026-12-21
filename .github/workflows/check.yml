@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: pip install -r requirements.txt pytest
+      - run: pip install -r requirements.txt pytest opentimestamps  # opentimestamps: tests hold our proofs to its bytes
       - name: Each hard check fails on a record broken for it
         run: python -m pytest tests -q
       - name: Check the records of each deal and rebuild what its memo derives

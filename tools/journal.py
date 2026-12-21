@@ -4,9 +4,12 @@
     python tools/journal.py log     STORE                     the events, one a line
     python tools/journal.py check   STORE                     project the records, run their set, record the run
     python tools/journal.py point   STORE                     a point over every journal; --token F --ca F --at N keeps
-                                                              the time-stamp an authority gave over one
+                                                              the time-stamp an authority gave over one; --anchor
+    python tools/journal.py anchor  STORE                     anchor the last point, or --at N; --upgrade fetches the
+                                                              Bitcoin paths of points that wait for them
     python tools/journal.py export  STORE RECIPIENT FILE      what one recipient may read, as one file; --at N, --open
-    python tools/journal.py verify  FILE [--ca F]             check such a file; needs no store; --earlier FILE
+    python tools/journal.py verify  FILE [--ca F]             check such a file; needs no store; --earlier FILE,
+                                                              --rekor-key F
     python tools/journal.py project STORE|FILE FOLDER         the records as YAML again
 
 The journal is the only thing written; everything else is built from it. The format is docs/event-format.md.
@@ -31,6 +34,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 
+import anchor as A
 import event as e
 from state import RuleError, State, shape
 
@@ -45,6 +49,9 @@ CREATE TABLE IF NOT EXISTS heads (
   point INTEGER NOT NULL REFERENCES points(seq), place INTEGER NOT NULL, case_id TEXT NOT NULL, branch TEXT NOT NULL,
   stream TEXT NOT NULL, salt BLOB NOT NULL, root BLOB NOT NULL, size INTEGER NOT NULL, PRIMARY KEY (point, place)) STRICT;
 CREATE TABLE IF NOT EXISTS doomed (object TEXT PRIMARY KEY) STRICT;
+CREATE TABLE IF NOT EXISTS anchors (
+  point INTEGER NOT NULL REFERENCES points(seq), kind TEXT NOT NULL, place INTEGER NOT NULL, proof BLOB NOT NULL,
+  PRIMARY KEY (point, kind, place)) STRICT;
 CREATE TRIGGER IF NOT EXISTS events_stay BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'events are never deleted'); END;
 CREATE TRIGGER IF NOT EXISTS events_fixed BEFORE UPDATE ON events
   WHEN NEW.case_id IS NOT OLD.case_id OR NEW.branch IS NOT OLD.branch OR NEW.stream IS NOT OLD.stream
@@ -56,6 +63,9 @@ CREATE TRIGGER IF NOT EXISTS points_fixed BEFORE UPDATE ON points
   WHEN NEW.seq IS NOT OLD.seq OR NEW.id IS NOT OLD.id OR NEW.point IS NOT OLD.point OR NEW.signature IS NOT OLD.signature
     OR OLD.token IS NOT NULL
   BEGIN SELECT RAISE(ABORT, 'a point is never changed; it can only receive its token'); END;
+CREATE TRIGGER IF NOT EXISTS anchors_stay BEFORE DELETE ON anchors BEGIN SELECT RAISE(ABORT, 'anchors are never deleted'); END;
+CREATE TRIGGER IF NOT EXISTS anchors_fixed BEFORE UPDATE ON anchors
+  BEGIN SELECT RAISE(ABORT, 'an anchor is never changed; what a calendar adds later is kept beside it'); END;
 """
 
 
@@ -149,8 +159,8 @@ class Store:
             for pragma in ("journal_mode=WAL", "synchronous=FULL", "fullfsync=ON", "foreign_keys=ON", "secure_delete=ON",
                            "trusted_schema=OFF"):
                 self.db.execute(f"PRAGMA {pragma}")
-            if not self.db.execute("SELECT 1 FROM sqlite_schema WHERE name = 'doomed'").fetchone():
-                self.db.executescript(TABLES)
+            if not self.db.execute("SELECT 1 FROM sqlite_schema WHERE name = 'anchors_fixed'").fetchone():
+                self.db.executescript(TABLES)  # a new store, or one made before anchors: what is missing is added
         if not self.db.execute("SELECT 1 FROM events LIMIT 1").fetchone() and (
                 any(keys.glob("*.files")) or any(p.is_file() for p in (self.folder / "objects").rglob("*"))):
             self.db.close()
@@ -525,12 +535,97 @@ class Store:
             raise RuleError("the token does not verify against that authority")
         self.db.execute("UPDATE points SET token = ? WHERE seq = ?", (token, seq))
 
-    def export(self, case, recipient, path, opened=None, at=None, tsa=None, ca=None):
+    def anchor(self, seq, ots=None, rekor=None, rekor_key=None):
+        """Anchor a point outside the deployment: its hash to OpenTimestamps calendars (`ots`, their addresses),
+        its signature to a transparency log (`rekor`, its address). Both are kept, or neither. A point takes one
+        anchor of each kind; what a calendar adds later is kept beside its first proof (`upgrade`)."""
+        row = self.db.execute("SELECT point, signature FROM points WHERE seq = ?", (seq,)).fetchone()
+        if row is None:
+            raise RuleError(f"there is no point {seq}")
+        point, signature = e.parse(row[0]), e.parse(row[1])
+        have = {kind for kind, in self.db.execute("SELECT DISTINCT kind FROM anchors WHERE point = ?", (seq,))}
+        if ots and "ots" in have:
+            raise RuleError(f"point {seq} is in OpenTimestamps already; fetch its Bitcoin path with --upgrade")
+        if rekor and "rekor" in have:
+            raise RuleError(f"point {seq} stands in a log already")
+        with self.command():
+            if ots:
+                try:
+                    proof = A.ots_stamp(row[0], ots)
+                except (OSError, ValueError) as error:
+                    raise RuleError(f"OpenTimestamps: {error}") from None
+                self.db.execute("INSERT INTO anchors VALUES (?, 'ots', 0, ?)", (seq, proof))
+            if rekor:  # last: the log holds for good what it takes in, so it takes in only what is kept
+                try:
+                    entry = A.rekor_entry(point, signature, e.spki(self.seal.public_key()), rekor, rekor_key)
+                except (OSError, ValueError) as error:
+                    raise RuleError(f"the log at {rekor}: {error}") from None
+                self.db.execute("INSERT INTO anchors VALUES (?, 'rekor', 0, ?)", (seq, e.canonical(entry)))
+        return [kind for kind, wanted in (("ots", ots), ("rekor", rekor)) if wanted]
+
+    def upgrade(self, allowed=A.UPGRADES_FROM):
+        """Ask the calendars for the Bitcoin path of each point that waits for one, and keep what they give.
+        Returns the points that got one, and the calendars that did not answer."""
+        got, failed = [], []
+        latest = list(self.db.execute(
+            "SELECT point, place, proof FROM anchors a WHERE kind = 'ots' AND place = "
+            "(SELECT max(place) FROM anchors b WHERE b.point = a.point AND b.kind = 'ots') ORDER BY point"))
+        for seq, place, proof in latest:
+            if any(kind == "bitcoin" for _, kind, _ in A.ots_read(proof)[1]):
+                continue
+            try:
+                better = A.ots_upgrade(proof, allowed=allowed)
+            except (OSError, ValueError) as error:
+                failed.append(f"point {seq}: {error}")
+                continue
+            if better:
+                with self.command():
+                    self.db.execute("INSERT INTO anchors VALUES (?, 'ots', ?, ?)", (seq, place + 1, better))
+                got.append(seq)
+        return got, failed
+
+    def mark(self, tsa=None, ca=None, ots=None, rekor=None, rekor_key=None):
+        """A new point with its time-stamp and its anchors, kept together or not at all."""
+        try:
+            with self.command():
+                seq = self.point()["seq"]
+                if tsa:
+                    data, = self.db.execute("SELECT point FROM points WHERE seq = ?", (seq,)).fetchone()
+                    try:
+                        token = ask_authority(data, tsa)
+                    except (OSError, ValueError) as error:
+                        raise RuleError(f"{tsa} did not answer ({error})") from None
+                    self.stamp(seq, token, ca)
+                if ots or rekor:
+                    self.anchor(seq, ots, rekor, rekor_key)
+        except RuleError as error:
+            raise RuleError(f"no point is kept: {error}") from None
+        return seq
+
+    def export(self, case, recipient, path, opened=None, at=None, tsa=None, ca=None, ots=None, rekor=None, rekor_key=None):
         """Everything one recipient may read, as one file, and the event that says so. The file is made at a
-        new point, or at an earlier one, `at`: that is how a point stamped since goes out with its token."""
-        path, opened = Path(path), opened or {}
+        new point, or at an earlier one, `at`: that is how a point stamped since goes out with its token. A new
+        point that is to go out anchored is kept, with its anchors, before the file is made: a log never forgets
+        a point, so the journal does not either, even when the file then cannot be given."""
+        path = Path(path)
         if path.exists():
             raise RuleError(f"{path} is there already")
+        if at is not None or not (ots or rekor):
+            return self._give(case, recipient, path, opened, at, tsa, ca)
+        broken = self.held()
+        if broken:
+            raise RuleError("the journals are not what the last point holds: " + "; ".join(broken))
+        try:
+            at = self.mark(tsa, ca, ots, rekor, rekor_key)
+        except RuleError as error:
+            raise RuleError(f"nothing is given, and {error}") from None
+        try:
+            return self._give(case, recipient, path, opened, at, None, ca)
+        except RuleError as error:
+            raise RuleError(f"{error}; point {at} is kept with its anchors, and nothing is given") from None
+
+    def _give(self, case, recipient, path, opened, at, tsa, ca):
+        opened = opened or {}
         part = path.with_name(f".{path.name}.part")
         broken = self.held()
         if broken:
@@ -606,9 +701,13 @@ class Store:
         sizes = {h[3]: h[6] for h in heads if h[1] == case}
         shown = [state.events[d] for s in streams for d in state.heads[s][:sizes[s]]]
         point, signature, token = self.db.execute("SELECT point, signature, token FROM points WHERE seq = ?", (seq,)).fetchone()
+        anchors = {kind: e.b64(proof) if kind == "ots" else e.parse(proof) for kind, proof in self.db.execute(
+            "SELECT kind, proof FROM anchors a WHERE point = ? AND place = "
+            "(SELECT max(place) FROM anchors b WHERE b.point = a.point AND b.kind = a.kind)", (seq,))}
         lines = [{"pack": e.PACK, "case": case, "recipient": recipient, "streams": streams, "absent": absent(recipient, streams),
                   "deployment": {"id": self.id, "spki": e.b64(e.spki(self.seal.public_key()))}, "withheld": closed(shown, streams)},
-                 {"point": e.parse(point), "signature": e.parse(signature), **({"token": e.b64(token)} if token else {})}]
+                 {"point": e.parse(point), "signature": e.parse(signature), **({"token": e.b64(token)} if token else {}),
+                  **({"anchors": anchors} if anchors else {})}]
         for s in streams:
             place = next(i for i, h in enumerate(heads) if (h[1], h[2], h[3]) == (case, "main", s))
             salt, tree, size = heads[place][4:7]
@@ -727,13 +826,15 @@ def vouched(data, token, ca, when=None):
     return e.vouched(data, token, ca, when)
 
 
-def verify(path, ca=None, earlier=None):
+def verify(path, ca=None, earlier=None, rekor_key=None):
     """Check an exported file with nothing but the file, and, when one is given, against an earlier file of
-    the same case. Returns the state, the pack's first line, what is wrong, and what the reader should know."""
+    the same case. Returns the state, the pack's first line, what is wrong, and what the reader should know.
+    `ca` is the certificate of the time-stamping authority and `rekor_key` the public key of the log, each
+    from a source the reader trusts."""
     try:
-        state, pack, point, errors, notes = _verify(path, ca)
+        state, pack, point, errors, notes = _verify(path, ca, rekor_key)
         if earlier is not None:
-            before, first, then, wrong, _ = _verify(earlier, None)
+            before, first, then, wrong, _ = _verify(earlier, None, None)
             more, beside = _follows(before, first, then, state, pack, point)
             errors += [f"the earlier file: {line}" for line in wrong] + more
             notes += beside
@@ -773,7 +874,30 @@ def _follows(before, first, then, state, pack, point):
     return errors, notes
 
 
-def _verify(path, ca):
+def _anchored(pointed, spki, rekor_key):
+    """What is wrong with the anchors of a point, and what they say."""
+    errors, notes = [], []
+    point, anchors = pointed["point"], pointed.get("anchors", {})
+    if "ots" in anchors:
+        try:
+            over, found = A.ots_read(e.unb64(anchors["ots"]))
+        except e.FormatError as error:
+            errors.append(f"the OpenTimestamps proof cannot be read: {error}")
+        else:
+            if over != hashlib.sha256(e.canonical(point)).digest():
+                errors.append("the OpenTimestamps proof is not over this point")
+            else:
+                wrong, said = A.ots_notes(found)
+                errors, notes = errors + wrong, notes + said
+    if "rekor" in anchors:
+        wrong, said, when = A.rekor_check(anchors["rekor"], point, spki, rekor_key)
+        errors, notes = errors + wrong, notes + said
+        if when and point["at"] > e.skew_after(when):
+            errors.append(f"the point is dated {point['at']}, more than five minutes after the log took it in, {when}")
+    return errors, notes
+
+
+def _verify(path, ca, rekor_key=None):
     data = Path(path).read_bytes()
     errors, notes = [], []
     if not data.endswith(b"\n"):
@@ -871,6 +995,8 @@ def _verify(path, ca):
                                  "that time and without its revocation status")
                 else:
                     errors.append("the time-stamp does not verify against that authority")
+    wrong, said = _anchored(pointed, e.unb64(pack["deployment"]["spki"]), rekor_key)
+    errors, notes = errors + wrong, notes + said
     if pack["absent"]:
         notes.append("the sender says there is nothing for you in: " + ", ".join(pack["absent"]))
     if pack["withheld"]:
@@ -889,6 +1015,15 @@ def printable(text):
     return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
 
 
+def anchoring(args, everything=False):
+    """The calendars, the log and the log's key a command names; the usual ones for --anchor, or for `anchor`
+    when it names none."""
+    usual = everything and not args.ots and not args.rekor or args.anchor
+    ots = args.ots or (list(A.CALENDARS) if usual else None)
+    rekor = args.rekor or (A.REKOR if usual else None)
+    return ots, rekor, A.log_key(args.rekor_key) if args.rekor_key else None
+
+
 def main(argv=None):
     import records
 
@@ -896,7 +1031,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="do", required=True)
     for word, arguments in {"import": ("case", "store"), "log": ("store",), "check": ("store",), "point": ("store",),
                             "export": ("store", "recipient", "file"), "verify": ("file",), "project": ("what", "folder"),
-                            "hold": ("store",), "release": ("store", "hold")}.items():
+                            "hold": ("store",), "release": ("store", "hold"), "anchor": ("store",)}.items():
         command = sub.add_parser(word)
         for argument in arguments:
             command.add_argument(argument)
@@ -905,6 +1040,18 @@ def main(argv=None):
             command.add_argument("--tsa", help="the address of a time-stamping authority to ask for a token over the new point")
             command.add_argument("--ca", help="the certificate of the authority that gave it, from a source you trust")
             command.add_argument("--at", type=int)
+        if word in ("point", "export", "anchor"):
+            command.add_argument("--anchor", action="store_true", help="anchor the new point in OpenTimestamps and in "
+                                 "Sigstore's public log, at their usual addresses" if word != "anchor" else argparse.SUPPRESS)
+            command.add_argument("--ots", action="append", metavar="URL",
+                                 help="an OpenTimestamps calendar to hand the point to, in place of the usual ones")
+            command.add_argument("--rekor", metavar="URL", help="a transparency log to put the point in, in place of "
+                                 f"{A.REKOR}")
+            command.add_argument("--rekor-key", help="the public key of that log, from a source you trust")
+        if word == "anchor":
+            command.add_argument("--at", type=int, help="the point to anchor; the last one if left out")
+            command.add_argument("--upgrade", action="store_true",
+                                 help="fetch from the calendars the Bitcoin path of each point that waits for one")
         if word == "export":
             command.add_argument("--at", type=int, help="an earlier point, to send it with its token")
             command.add_argument("--tsa", help="the address of a time-stamping authority: the new point goes out stamped")
@@ -915,11 +1062,13 @@ def main(argv=None):
             command.add_argument("--ground", required=True, help="why: the proceedings in contemplation, or what ended them")
         if word == "verify":
             command.add_argument("--ca", help="the certificate of the time-stamping authority, from a source you trust")
+            command.add_argument("--rekor-key", help="the public key of the transparency log, from a source you trust")
             command.add_argument("--earlier", help="a file of the same case you were given before")
     args = parser.parse_args(argv)
     try:
         if args.do == "verify":
-            state, pack, errors, notes = verify(args.file, args.ca, args.earlier)
+            key = A.log_key(args.rekor_key) if args.rekor_key else None
+            state, pack, errors, notes = verify(args.file, args.ca, args.earlier, key)
             print(f"{Path(args.file).name}: {len(state.events)} events in {len(pack['streams'])} journals for "
                   f"{pack['recipient']}, {len(errors)} wrong")
             for line in errors:  # words from the file are printed so that they cannot pass for ours
@@ -986,7 +1135,14 @@ def main(argv=None):
         elif args.do == "point":
             if (args.token or args.tsa) and not args.ca:
                 raise RuleError("a point takes one token, and for good: name the authority's certificate with --ca")
-            if args.tsa:
+            ots, rekor, key = anchoring(args)
+            if ots or rekor:
+                if args.token:
+                    raise RuleError("a new point is anchored as it is made; anchor an earlier one with `anchor --at`")
+                seq = store.mark(args.tsa, args.ca, ots, rekor, key)
+                print(f"point {seq}" + (f", stamped by {args.tsa}" if args.tsa else "") + ", anchored in "
+                      + " and ".join(name for name, wanted in (("OpenTimestamps", ots), (rekor, rekor)) if wanted))
+            elif args.tsa:
                 point = store.point()
                 when = store.stamp_from(point["seq"], args.tsa, args.ca)
                 print(f"point {point['seq']} stamped by {args.tsa} at {when}")
@@ -1001,7 +1157,27 @@ def main(argv=None):
             opened = dict(item.split("=", 1) if "=" in item else (item, "") for item in args.open)
             if args.tsa and not args.ca:
                 raise RuleError("name the certificate of that authority with --ca")
-            print("given: " + ", ".join(store.export(case, args.recipient, args.file, opened, args.at, args.tsa, args.ca)))
+            ots, rekor, key = anchoring(args)
+            if (ots or rekor) and args.at is not None:
+                raise RuleError("an earlier point goes out with the anchors it has; anchor it first with `anchor --at`")
+            print("given: " + ", ".join(store.export(case, args.recipient, args.file, opened, args.at, args.tsa, args.ca,
+                                                     ots, rekor, key)))
+        elif args.do == "anchor":
+            if args.upgrade:
+                got, failed = store.upgrade()
+                print(f"{len(got)} points got their Bitcoin path" + (f": {', '.join(map(str, got))}" if got else ""))
+                for line in failed:
+                    print(f"  NOTE   {printable(line)}")
+                return 0
+            ots, rekor, key = anchoring(args, everything=True)
+            seq = args.at
+            if seq is None:
+                seq, = store.db.execute("SELECT max(seq) FROM points").fetchone()
+                if seq is None:
+                    raise RuleError("there is no point yet: make one with `point`")
+            store.anchor(seq, ots, rekor, key)
+            print(f"point {seq} anchored in " + " and ".join(
+                name for name, wanted in (("OpenTimestamps", ots), (rekor, rekor)) if wanted))
         return 0
     except (RuleError, e.FormatError, OSError, sqlite3.Error) as error:
         print(f"refused: {printable(str(error))}")

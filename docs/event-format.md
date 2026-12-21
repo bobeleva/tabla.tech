@@ -1,6 +1,7 @@
 # The event format
 
-Edition 1.2, 19 December 2026. It replaces the drafts 1.0 and 1.1; no data was ever kept in them.
+Edition 1.3, 21 December 2026. It adds anchors to the point of an export (section 7): a file without them is
+what it was in edition 1.2, which replaced the drafts 1.0 and 1.1; no data was ever kept in those.
 
 An event is the only thing written into the journal of a case. Tables, search, reports and exports are built
 from events and can be built again. This document fixes the bytes of an event and its hash, what is open to
@@ -279,6 +280,43 @@ present instead. A point dated more than five minutes after its own token is ref
 and only if the authority is one the reader trusts for a reason outside the file. A certificate that comes
 with the file proves nothing.
 
+**Anchors** put a point where the deployment cannot take it back, and where nobody's word is taken for when it
+existed:
+
+```
+python tools/journal.py point STORE --tsa https://tsa.example --ca authority.pem --anchor
+python tools/journal.py anchor STORE --upgrade
+python tools/journal.py verify report.jsonl --ca authority.pem --rekor-key rekor.pub
+```
+
+- *OpenTimestamps.* The SHA-256 of the canonical bytes of the point, the hash the token is over, goes to the
+  calendars only after a random nonce is added to it, so a calendar learns nothing of the point. A calendar
+  puts what it is given into a Bitcoin transaction within hours; `anchor --upgrade` fetches the path from the
+  point to that block's merkle root, and asks only calendars of OpenTimestamps and of the operators its client
+  knows, over https. The proof is kept as OpenTimestamps writes it (a detached timestamp file, major version 1),
+  so `ots verify` reads it as it is. Once it reaches a block, the point existed before that block was mined,
+  and nobody has to be trusted for that: a reader checks that the proof is over this point, follows it to a
+  merkle root, and looks the block up in a Bitcoin node or explorer of its own.
+- *A transparency log.* The deployment's signature of a point is over its 32-byte id, and Rekor's
+  `hashedrekord` holds a signature over the SHA-256 of what was signed: the same signature goes in as it is,
+  with the deployment's public key, and nothing is signed again. The log keeps it for good, in a tree anyone
+  can check (RFC 6962), and answers with an inclusion proof, a checkpoint it signs (a C2SP signed note) and a
+  signed promise of the time it took the entry in. A reader checks that the entry is of this point and under
+  the deployment's key, and lies under the root its proof names; with the log's public key, from a source of
+  its own (`--rekor-key`), it checks the checkpoint, the promise and the time. A point dated more than five
+  minutes after the log took it in is wrong.
+
+A new point and its anchors are kept together, or not at all, and the log is asked last: it keeps for good
+whatever it takes in, so it takes in only what the store keeps. `export --anchor` keeps its point and its
+anchors before it makes the file, and if the file then cannot be given, the point stays.
+
+What the log shows, and to whom. Every anchored point stands in a public log under the deployment's key, with
+the time it went in, and anyone can list them (`rekor-cli search --public-key`). A second history whose points
+were anchored too stands beside the first, under the same key: whoever counts more entries of a deployment
+than its points has found it. The log does not refuse a second history; it shows one to whoever counts, and
+points that were never anchored show nothing there. What anyone learns from it is that the deployment made a
+point, and when; not whose case, nor what is in it.
+
 **An export** is one file of lines, each canonical JSON and ended by a line feed:
 
 1. `{"pack": "tabla-pack/1", "case", "recipient", "streams", "absent", "deployment": {"id", "spki"}, "withheld"}`.
@@ -288,7 +326,8 @@ with the file proves nothing.
    `opened`, whatever the table of section 5 allows; it refuses the export rather than leave them out, so
    `absent` stays true. `withheld` is the records that events in the file name and the file
    does not hold, each by its id and its stream; not by number or type, which would tell what they are
-2. `{"point", "signature", "token"}`, the token when there is one
+2. `{"point", "signature", "token", "anchors"}`, the token and the anchors when there are any; `anchors` is
+   `{"ots", "rekor"}`: the OpenTimestamps proof in base64url, and the log's entry with the fields a reader needs
 3. for each stream, `{"journal": {"branch", "stream"}, "head": {"salt", "root", "size", "place"}, "proof"}`,
    where the proof shows the head under the point, and then its events, `{"event", "signature", "salt",
    "body"}`; an erased event has no salt and no body
@@ -305,13 +344,16 @@ Three things no reader can tell from the file, and the notes of both say so:
 
 - **Whose key it is.** Compare the key of the deployment with what the sender said by another way. Somebody else
   can cut a file short and seal it with a key of their own, and then only the home of the case is wrong.
-- **Who gave the time-stamp.** `journal.py verify --ca` asks openssl, with a certificate you trust for a reason of your own.
-  The second reader only sees that the token is over this point.
+- **Who gave the time-stamp, and which log holds the point.** `journal.py verify --ca` asks openssl, with a
+  certificate you trust for a reason of your own, and `--rekor-key` checks the log's signatures with its key.
+  Which Bitcoin block has which merkle root, a Bitcoin node of your own says. The second reader only sees that
+  the token and each anchor are of this point.
 - **Whether it is the only history.** The leaves under a point are opaque, so a sender could keep two journals of
   one case and show each to somebody else, under one point and one token. A file cannot show that. Two files
   can: `journal.py verify NEW --earlier OLD` finds the journals of the old file in the new one, in place, with a
   reason for every version replaced, sees that the two points follow each other, and names the journals it
   had nothing to compare with. Two recipients who suspect it compare the roots of the journals they share.
+  Where the points are anchored in a log, anyone can count them there, as above.
 
 Nothing says that a file is the latest. It says its point, and the sender says whether there is a later one.
 The number of a point does show how many the deployment has made, and every export makes one.
@@ -362,6 +404,18 @@ Whether this is erasure in the sense of the GDPR in a given case is a question f
 `v` changes only when bytes or hashes do. Old events are never rewritten. A body may gain an optional field or
 a kind without a new `v`; `schema` says which version of the shape an event was written to.
 
+## What edition 1.3 changes
+
+Decided by Anastasia Bobeleva on 21 December 2026: each point is anchored by a time-stamping authority,
+OpenTimestamps and a transparency log. A token says when a point existed on an authority's word; a
+second party has to keep each point, so that a history written again shows.
+
+| It was | Now |
+| --- | --- |
+| a point carries at most a token | a point may carry anchors: an OpenTimestamps proof and an entry of a Rekor log |
+| a history written again with the deployment's keys showed only against an earlier file | it also shows to whoever counts the deployment's points in the log |
+| a reader of 1.2 | refuses a file with anchors, as a reader refuses any field it does not know |
+
 ## What edition 1.2 changes
 
 Decided by Anastasia Bobeleva on 19 December 2026: the architecture is accepted; a request is a record with versions;
@@ -408,7 +462,12 @@ And on a second pass, over the answers to the first:
 - Encryption of bodies in the store and the recovery of the case key by two holders of three. Until then the
   folder belongs on an encrypted disk, and an erasure relies on the disk having kept no other copy.
 - Keys in the Secure Enclave and by WebAuthn; a key is a file now.
-- Branches, a second copy of a case, merges, witnesses.
+- Branches, a second copy of a case, merges. Witnesses that cosign the points of a deployment (C2SP
+  tlog-witness) and refuse a second history outright, where a log only shows it.
+- The log is Rekor's API v1. Its key comes from the reader; nothing fetches it from Sigstore's trust root
+  (TUF), and Rekor v2, which signs no time and has no search, is not read yet. Nothing counts the entries of a
+  deployment in the log yet: `rekor-cli search` does it by hand.
+- Points are anchored when someone asks: nothing makes and anchors a point every day on its own.
 - Evidence records by RFC 4998 and the renewal of time-stamps; the point in the C2SP checkpoint format.
 - The dispute set still reads its manifest and token from the folder of the case, not from a point, so a dispute
   is checked in its folder and `journal.py check` refuses it.

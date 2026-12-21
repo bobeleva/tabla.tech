@@ -5,8 +5,9 @@
 //   node verify/verify.mjs --vectors FILE    check the test vectors of the format
 //
 // It reads the shapes from schema/*.json, as the document tells every reader to. The format is
-// docs/event-format.md. Two things it leaves to the other reader: whether an authority signed the RFC 3161
-// token (here it is only read, to see that it is over this point), and comparing a file with an earlier one.
+// docs/event-format.md. What it leaves to the other reader: whether an authority signed the RFC 3161 token,
+// whether the log that holds a point is the one it says it is, and which Bitcoin block has which merkle root
+// (here each is only read, to see that it is of this point); and comparing a file with an earlier one.
 
 import { createHash, createPublicKey, verify as check } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -233,6 +234,132 @@ function stamped(token) {
   return { digest: take(digest, 0x04)[0], when: `${y}-${m}-${d}T${hh}:${mm}:${ss}.${`${part}000`.slice(0, 3)}Z` };
 }
 
+// Anchors (edition 1.3): an OpenTimestamps proof over the point's bytes, and an entry of a Rekor log that holds
+// the deployment's signature of the point. Read here only far enough to see that each is of this point.
+
+const OTS = Buffer.from("004f70656e54696d657374616d7073000050726f6f6600bf89e2e884e89294", "hex");
+const PENDING = "83dfe30d2ef90c8e", BITCOIN = "0588960d73d71901";
+
+function opentimestamps(proof) {
+  let at = 0;
+  const take = (n) => (at + n <= proof.length ? proof.subarray((at += n) - n, at) : refuse("the OpenTimestamps proof is cut short"));
+  const count = (most = 2 ** 32 - 1) => {
+    for (let value = 0, scale = 1; ; scale *= 128) {
+      const b = take(1)[0];
+      value += (b & 0x7f) * scale;
+      if (value > most) refuse("a number in the OpenTimestamps proof is too large");
+      if (!(b & 0x80)) return value;
+    }
+  };
+  const blob = (most, least = 0) => { const n = count(most); return n >= least ? take(n) : refuse("a value in the OpenTimestamps proof is too short"); };
+  const apply = (tag, arg, message) => {
+    if (message.length > (tag === 0xf3 ? 2048 : 4096)) refuse("a step of the OpenTimestamps proof is given too long a message");
+    const hash = (name) => { try { return createHash(name).update(message).digest(); } catch { return refuse(`the proof takes a ${name} step, which this reader cannot compute`); } };
+    const result = { 0xf0: () => Buffer.concat([message, arg]), 0xf1: () => Buffer.concat([arg, message]),
+      0xf2: () => Buffer.from(message).reverse(), 0xf3: () => Buffer.from(message.toString("hex")),
+      0x08: () => hash("sha256"), 0x02: () => hash("sha1"), 0x03: () => hash("ripemd160"),
+      0x67: () => refuse("the proof takes a Keccak step, an Ethereum path this reader does not follow") }[tag];
+    if (!result) refuse(`the OpenTimestamps proof takes an unknown step, ${tag}`);
+    const out = result();
+    return out.length && out.length <= 4096 ? out : refuse("a step of the OpenTimestamps proof gives too long a result");
+  };
+  const found = [];
+  const walk = (message, depth) => {
+    if (depth > 256) refuse("the OpenTimestamps proof is nested too deep");
+    const seen = new Set();
+    const item = (tag) => {
+      if (tag === 0) {
+        const kind = take(8).toString("hex"), payload = blob(8192), key = `a ${kind} ${payload.toString("hex")}`;
+        if (seen.has(key)) refuse("an attestation in the OpenTimestamps proof is repeated");
+        seen.add(key);
+        found.push({ message, kind, payload });
+        return;
+      }
+      const arg = tag === 0xf0 || tag === 0xf1 ? blob(4096, 1) : Buffer.alloc(0), key = `s ${tag} ${arg.toString("hex")}`;
+      if (seen.has(key)) refuse("a step in the OpenTimestamps proof is repeated");
+      seen.add(key);
+      walk(apply(tag, arg, message), depth + 1);
+    };
+    let tag = take(1)[0];
+    for (; tag === 0xff; tag = take(1)[0]) item(take(1)[0]);
+    item(tag);
+  };
+  if (!take(OTS.length).equals(OTS)) refuse("not an OpenTimestamps proof");
+  if (take(1)[0] !== 1) refuse("an OpenTimestamps proof of a version other than 1");
+  if (take(1)[0] !== 0x08) refuse("the OpenTimestamps proof is not over a SHA-256");
+  const digest = take(32);
+  walk(digest, 0);
+  if (at !== proof.length) refuse("something follows the OpenTimestamps proof");
+  const said = found.map(({ message, kind, payload }) => {
+    let inner = 0;
+    const more = () => (inner < payload.length ? payload[inner++] : refuse("an attestation in the OpenTimestamps proof is cut short"));
+    const number = () => { for (let value = 0, scale = 1; ; scale *= 128) { const b = more(); value += (b & 0x7f) * scale; if (value > 2 ** 32 - 1) refuse("a block height is too large"); if (!(b & 0x80)) return value; } };
+    if (kind === PENDING) {
+      const n = number(), uri = payload.subarray(inner, inner + n);
+      if (uri.length !== n || inner + n !== payload.length || n > 1000) refuse("a calendar's address in the OpenTimestamps proof is cut short or too long");
+      if (!/^[A-Za-z0-9._/:-]*$/.test(uri.toString("latin1"))) refuse("a calendar's address in the OpenTimestamps proof has characters it may not have");
+      return { kind: "pending", value: uri.toString("latin1") };
+    }
+    if (kind === BITCOIN) {
+      const height = number();
+      if (inner !== payload.length) refuse("something follows a block height in the OpenTimestamps proof");
+      return { kind: "bitcoin", value: height, root: message };
+    }
+    return { kind: "unknown", value: kind };
+  });
+  return { digest, said };
+}
+
+function rekor(entry, id, spki) {
+  const wrong = [];
+  let spec, body, given, proof;
+  try {
+    body = Buffer.from(entry.body, "base64");
+    if (body.toString("base64") !== entry.body) refuse("not base64");
+    spec = JSON.parse(body.toString("utf8"));
+    const signed = spec.spec.signature;
+    given = createPublicKey(Buffer.from(signed.publicKey.content, "base64").toString("latin1"));
+    proof = { ...entry.inclusionProof, signature: Buffer.from(signed.content, "base64") };
+  } catch (error) {
+    return [`the log entry cannot be read (${error instanceof Refused ? error.message : error.name})`];
+  }
+  const digest = raw(id);
+  if (spec.kind !== "hashedrekord" || spec.apiVersion !== "0.0.1") wrong.push("the log entry is not a hashedrekord of version 0.0.1");
+  if (!isDeepStrictEqual(spec.spec.data?.hash, { algorithm: "sha256", value: sha(digest).toString("hex") })) wrong.push("the log entry is not over this point");
+  if (given.asymmetricKeyType !== "ec" || !given.export({ format: "der", type: "spki" }).equals(spki)) wrong.push("the log entry is under another key than the deployment's");
+  else if (!check("sha256", digest, { key: given, dsaEncoding: "der" }, proof.signature)) wrong.push("the deployment's signature in the log entry does not hold");
+  if (!included(proof.logIndex, proof.treeSize, leaf(body), proof.hashes.map((h) => Buffer.from(h, "hex")), Buffer.from(proof.rootHash, "hex"))) wrong.push("the log entry is not in the tree its proof names");
+  const note = proof.checkpoint, split = note.lastIndexOf("\n\n"), lines = note.slice(0, split + 1).split("\n");
+  if (split < 0 || lines.length < 4 || Number(lines[1]) !== proof.treeSize || Buffer.from(lines[2], "base64").toString("hex") !== proof.rootHash) wrong.push("the checkpoint is of another tree than the proof");
+  return wrong;
+}
+
+function anchored(pointed, spki) {
+  const wrong = [], said = [], { ots, rekor: entry } = pointed.anchors ?? {};
+  if (ots !== undefined) {
+    try {
+      const { digest, said: attested } = opentimestamps(base(ots));
+      if (!digest.equals(sha(write(pointed.point)))) wrong.push("the OpenTimestamps proof is not over this point");
+      else {
+        const blocks = attested.filter((a) => a.kind === "bitcoin"), waiting = attested.filter((a) => a.kind === "pending");
+        for (const b of blocks) if (b.root.length !== 32) wrong.push(`the OpenTimestamps proof names Bitcoin block ${b.value} for something that is not a merkle root`);
+        if (!blocks.length && !waiting.length) wrong.push("the OpenTimestamps proof attests nothing this reader knows");
+        said.push(blocks.length ? `OpenTimestamps names Bitcoin block${blocks.length > 1 ? "s" : ""} ${blocks.map((b) => b.value).join(", ")}; which block has which merkle root, this reader does not check`
+          : `the point waits at ${waiting.length} OpenTimestamps calendars to go into Bitcoin`);
+      }
+    } catch (error) {
+      if (!(error instanceof Refused)) throw error;
+      wrong.push(`the OpenTimestamps proof cannot be read: ${error.message}`);
+    }
+  }
+  if (entry !== undefined) {
+    const found = rekor(entry, named(labelled("point", write(pointed.point))), spki);
+    wrong.push(...found);
+    if (!found.length) said.push(`the point stands as entry ${entry.logIndex} of what reads as a log at ${entry.log}; who keeps that log, this reader does not check`);
+  }
+  return { wrong, said };
+}
+
 // A file.
 
 export function verifyFile(bytes) {
@@ -260,6 +387,8 @@ export function verifyFile(bytes) {
     say(stamp.digest.equals(sha(write(point))), "the time-stamp is not over this point");
     say(moment(point.at) <= moment(stamp.when) + 300000, "the point is dated more than five minutes after its own time-stamp");
   }
+  const anchors = anchored(pointed, base(pack.deployment.spki));
+  wrong.push(...anchors.wrong);
   for (const s of pack.streams) say(reads(pack.recipient, s) !== "n", `${s} is never given to ${pack.recipient}`);
   const absent = Object.keys(READS).filter((s) => reads(pack.recipient, s) === "y" && !pack.streams.includes(s));
   say(same(absent, pack.absent), "the file does not say which of this recipient's journals it leaves out");
@@ -454,7 +583,7 @@ export function verifyFile(bytes) {
   const count = (list, s) => list.filter((x) => x === s).length; // an erased reason says no more of what it was the reason
   for (const [where, s] of nowhere) say(count(nowhere.map((x) => x[1]), s) <= count(blanks, s), `${where}: says its reason lies in ${s}, and it does not`);
   say(same([...closed.keys()].sort().map((k) => closed.get(k)), pack.withheld), "the list of what is withheld is not true to the events");
-  return { pack, point, stamp: stamp?.when, events: all.length, journals, wrong, doubtful, key: home.id, resealed };
+  return { pack, point, stamp: stamp?.when, events: all.length, journals, wrong, doubtful, key: home.id, resealed, anchors: anchors.said };
 }
 
 // The vectors.
@@ -515,6 +644,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       r.wrong.forEach((line) => console.log(`  WRONG  ${printable(line)}`));
       console.log(`  NOTE   made at point ${r.point.seq}, ${r.point.at}; whether there is a later one, or another history of the case under this one, no file can say`);
       console.log(`  NOTE   ${r.stamp ? `the point carries what reads as a time-stamp of ${r.stamp}; this reader does not check who gave it` : "the point carries no time-stamp: nothing here proves when it was made"}`);
+      r.anchors.forEach((line) => console.log(`  NOTE   ${printable(line)}`));
       if (r.pack.absent.length) console.log(`  NOTE   the sender says there is nothing for you in: ${r.pack.absent.join(", ")}`);
       if (r.pack.withheld.length) console.log(`  NOTE   ${r.pack.withheld.length} records named here are withheld`);
       if (r.doubtful.length) console.log(`  NOTE   signed with a key after it was lost, before that was known: ${r.doubtful.join(", ")}`);
