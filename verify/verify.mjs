@@ -104,6 +104,11 @@ function keyOf(spki) {
       !key.export({ format: "der", type: "spki" }).equals(der)) refuse("not a P-256 key in its one DER form");
   return { key, id: named(labelled("key", der)) };
 }
+const ORDER = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+function highS(signature) {
+  const sig = base(signature.sig);
+  return sig.length === 64 && BigInt(`0x${sig.subarray(32).toString("hex")}`) > ORDER / 2n;
+}
 function holds(key, digest, signature) {
   if (signature?.alg !== "ES256" || Object.keys(signature).length !== 3) return false;
   const sig = base(signature.sig);
@@ -245,6 +250,7 @@ export function verifyFile(bytes) {
   const home = keyOf(pack.deployment.spki), point = pointed.point;
   const before = bytes.subarray(0, ends[ends.length - 2] + 1);
   say(last.seal.key === home.id && holds(home.key, named(labelled("pack", before)), last.seal), "the seal of the file does not hold");
+  const resealed = highS(last.seal);
   moment(point.at);
   say(point.deployment === pack.deployment.id, "the point is of another deployment");
   say("prev" in point === point.seq > 0, "the point names the one before it from 1 on, and only then");
@@ -448,7 +454,7 @@ export function verifyFile(bytes) {
   const count = (list, s) => list.filter((x) => x === s).length; // an erased reason says no more of what it was the reason
   for (const [where, s] of nowhere) say(count(nowhere.map((x) => x[1]), s) <= count(blanks, s), `${where}: says its reason lies in ${s}, and it does not`);
   say(same([...closed.keys()].sort().map((k) => closed.get(k)), pack.withheld), "the list of what is withheld is not true to the events");
-  return { pack, point, stamp: stamp?.when, events: all.length, journals, wrong, doubtful, key: home.id };
+  return { pack, point, stamp: stamp?.when, events: all.length, journals, wrong, doubtful, key: home.id, resealed };
 }
 
 // The vectors.
@@ -512,6 +518,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (r.pack.absent.length) console.log(`  NOTE   the sender says there is nothing for you in: ${r.pack.absent.join(", ")}`);
       if (r.pack.withheld.length) console.log(`  NOTE   ${r.pack.withheld.length} records named here are withheld`);
       if (r.doubtful.length) console.log(`  NOTE   signed with a key after it was lost, before that was known: ${r.doubtful.join(", ")}`);
+      if (r.resealed) console.log("  NOTE   the seal is in its high-S form, which the writer never makes: the file may have been sealed again without the key; compare files by their contents, not by their sha256");
       console.log(`  NOTE   compare with what the sender told you another way: deployment key ${r.key}`);
       process.exitCode = r.wrong.length ? 1 : 0;
     }

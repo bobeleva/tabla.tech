@@ -253,14 +253,21 @@ python tools/journal.py point STORE --tsa https://tsa.example --ca authority.pem
 python tools/journal.py export STORE client report.jsonl --tsa https://tsa.example --ca authority.pem
 ```
 
-`export --tsa` makes a new point, has it stamped and sends the file at that point; before it writes the file,
-it checks that every journal still ends where the last point saw it, and it reads the file back with the
-first reader before it records the export.
+`export --tsa` makes a new point, has it stamped and sends the file at that point; if the authority gives no
+token that verifies, nothing is given and no point is kept. The program asks only over http or https, and
+takes an answer only if it carries the nonce of its own query.
+
+Before a point is made or a file is written, the store checks that every journal still holds what each point
+saw of it, and that the points run without a gap: a journal cut short, or a point taken out of the middle,
+stops both. Points taken out from the end together with the events they saw leave no gap; that shows only
+against a file given out earlier. Each export is read back by the first reader before it is recorded; this
+catches a fault in writing, not one the writer and the reader share.
 
 A token is read as strict DER: granted, signed by somebody, a TSTInfo over SHA-256 with its time in UTC. It is
 verified against the authority's certificate as at the token's own time, so it still verifies after that
-certificate has expired. A point dated more than five minutes after its own token is refused: its clock was
-wrong.
+certificate has expired. Revocation is not checked yet, so a token made with a key reported compromised since
+verifies as well. An openssl that cannot check as at a time (`-attime`) is refused, never asked about the
+present instead. A point dated more than five minutes after its own token is refused: its clock was wrong.
 
 `recorded_at` is what the writer's clock said. Only the token proves that an event existed by a certain time,
 and only if the authority is one the reader trusts for a reason outside the file. A certificate that comes
@@ -270,7 +277,10 @@ with the file proves nothing.
 
 1. `{"pack": "tabla-pack/1", "case", "recipient", "streams", "absent", "deployment": {"id", "spki"}, "withheld"}`.
    `absent` names the streams this recipient reads by default and this file does not hold: the sender's word
-   that there is nothing there for them. `withheld` is the records that events in the file name and the file
+   that there is nothing there for them. Until a case carries an access policy signed by its lawyer, the
+   program gives `lpp-advice`, `lpp-lit` and `wp` to nobody but the team without a decision and its ground in
+   `opened`, whatever the table of section 5 allows; it refuses the export rather than leave them out, so
+   `absent` stays true. `withheld` is the records that events in the file name and the file
    does not hold, each by its id and its stream; not by number or type, which would tell what they are
 2. `{"point", "signature", "token"}`, the token when there is one
 3. for each stream, `{"journal": {"branch", "stream"}, "head": {"salt", "root", "size", "place"}, "proof"}`,
@@ -400,8 +410,13 @@ And on a second pass, over the answers to the first:
   dated more than five minutes after its token is refused.
 - Signatures are written with the low S. Readers of this edition still take the high S, which journals
   written before carry; trees and points cover ids, not signatures, so the other form changes nothing they
-  hold. The next edition refuses it.
+  hold. A file, though, is named in its `export` event by its sha256, and its seal can be put in the other
+  form without the key: both readers say so when they meet a seal in its high-S form. The next edition
+  refuses it, and names a file by the hash of its lines before the seal.
 - A token is verified against the certificate the reader names, as at the token's time; the chain and its
-  revocation status at that time are not kept with the point yet.
+  revocation status at that time are not kept with the point yet, and nothing checks that the authority is
+  on the EU trusted list.
+- A clock that ran ahead also blocks stamping: until real time passes its last event, no point of the store
+  can be stamped.
 - A `merged` field, other branches and the kinds that come with them are refused, not skipped.
 - PostgreSQL. The store is SQLite.

@@ -493,8 +493,12 @@ def dispute(c):
                               "the case proves nothing: give one from outside it with --ca")
             elif shutil.which("openssl") is None:
                 errors.append("D4 the time-stamp token cannot be verified here: openssl is not installed")
-            elif not e.vouched(manifest.read_bytes(), token.read_bytes(), c.ca, when):
-                errors.append("D4 the time-stamp token does not verify against that authority as at its own time")
+            else:
+                try:
+                    if not e.vouched(manifest.read_bytes(), token.read_bytes(), c.ca, when):
+                        errors.append("D4 the time-stamp token does not verify against that authority as at its own time")
+                except e.NoAttime as error:
+                    errors.append(f"D4 the time-stamp token is not checked: {error}")
             stamped_at = datetime.fromisoformat(when.replace("Z", "+00:00"))
             concluded = c.case.get("concluded_at")
             if concluded and stamped_at >= span(concluded)[1]:

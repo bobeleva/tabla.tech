@@ -1204,7 +1204,7 @@ class Authority:
     def __init__(self, folder):
         import http.server
         import threading
-        self.folder, self.kind = folder, "application/timestamp-reply"
+        self.folder, self.kind, self.stale = folder, "application/timestamp-reply", False
         folder.mkdir()
         (folder / "tsa.cnf").write_text(
             "[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=tabla test TSA over HTTP\n"
@@ -1221,9 +1221,11 @@ class Authority:
 
         class Answer(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
-                (folder / "q.tsq").write_bytes(self.rfile.read(int(self.headers["Content-Length"])))
-                subprocess.run(["openssl", "ts", "-reply", "-queryfile", "q.tsq", "-config", "tsa.cnf", "-section", "t",
-                                "-out", "r.tsr"], cwd=folder, capture_output=True, check=True)
+                query = self.rfile.read(int(self.headers["Content-Length"]))
+                if not (outer.stale and (folder / "r.tsr").exists()):
+                    (folder / "q.tsq").write_bytes(query)
+                    subprocess.run(["openssl", "ts", "-reply", "-queryfile", "q.tsq", "-config", "tsa.cnf", "-section", "t",
+                                    "-out", "r.tsr"], cwd=folder, capture_output=True, check=True)
                 body = (folder / "r.tsr").read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", outer.kind)
@@ -1265,9 +1267,16 @@ def test_an_export_goes_out_under_a_new_stamped_point(store, case, authority, tm
 def test_an_authority_that_answers_something_else_stamps_nothing(store, case, authority, tmp_path):
     authority.kind = "text/html"
     store.put(case, "request", {"area": "Code"}, record=rid(5))
-    with pytest.raises(RuleError, match="is made and is not stamped"):
+    points = store.db.execute("SELECT count(*) FROM points").fetchone()[0]
+    with pytest.raises(RuleError, match="nothing is given, and no point is kept: .* not a time-stamp reply"):
         store.export(case, "client", tmp_path / "1.jsonl", tsa=authority.url, ca=authority.ca)
     assert not (tmp_path / "1.jsonl").exists()
+    assert store.db.execute("SELECT count(*) FROM points").fetchone()[0] == points
+    point = store.point()
+    with pytest.raises(RuleError, match="is made and is not stamped"):
+        store.stamp_from(point["seq"], authority.url, authority.ca)
+    with pytest.raises(RuleError, match="http or https"):
+        store.stamp_from(point["seq"], "file:///etc/passwd", authority.ca)
 
 
 def test_a_journal_cut_behind_the_program_is_found(tmp_path):
@@ -1296,3 +1305,76 @@ def test_an_export_that_would_not_verify_is_not_given(store, case, tmp_path, mon
         store.export(case, "client", tmp_path / "1.jsonl")
     monkeypatch.undo()
     assert not (tmp_path / "1.jsonl").exists() and len(store.state(case).events) == before
+
+
+def test_an_answer_to_another_query_is_not_taken(store, case, authority, tmp_path):
+    store.put(case, "request", {"area": "Code"}, record=rid(5))
+    first = store.point()
+    store.stamp_from(first["seq"], authority.url, authority.ca)
+    authority.stale = True
+    store.put(case, "request", {"area": "Code review"}, record=rid(5))
+    second = store.point()
+    with pytest.raises(RuleError, match="nonce of the query"):
+        store.stamp_from(second["seq"], authority.url, authority.ca)
+
+
+def test_no_point_is_made_over_a_journal_cut_behind_the_program(tmp_path):
+    store = journal.Store(tmp_path / "store")
+    case = store.open_case("A small deal", {"name": "Examiner", "kind": "person"}, sample=True)[0]
+    store.put(case, "request", {"area": "Code"}, record=rid(5))
+    store.point()
+    store.put(case, "request", {"area": "Data"}, record=rid(6))
+    store.point()
+    store.close()
+    db = sqlite3.connect(tmp_path / "store" / "journal.sqlite")
+    db.execute("DROP TRIGGER points_stay")
+    db.execute("DELETE FROM heads WHERE point = 0")
+    db.execute("DELETE FROM points WHERE seq = 0")
+    db.commit()
+    db.close()
+    again = journal.Store(tmp_path / "store")
+    assert any("points were removed" in line for line in again.held())
+    with pytest.raises(RuleError, match="no point is made"):
+        again.point()
+
+
+def test_privileged_and_without_prejudice_go_out_only_by_decision(store, case, tmp_path):
+    store.put(case, "request", {"area": "Code"}, record=rid(5))
+    store.put(case, "input", {"name": "advice on the indemnity", "data": {}}, record=rid(6), stream="lpp-advice")
+    with pytest.raises(RuleError, match="lpp-advice: privileged or without prejudice"):
+        store.export(case, "client", tmp_path / "1.jsonl")
+    with pytest.raises(RuleError, match="privileged or without prejudice"):
+        store.export(case, "client", tmp_path / "1.jsonl", opened={"lpp-advice": " "})
+    given = store.export(case, "client", tmp_path / "1.jsonl", opened={"lpp-advice": "the client's own advice, at its request"})
+    assert "lpp-advice" in given
+    assert "lpp-advice" in store.export(case, "team", tmp_path / "2.jsonl")
+    both(tmp_path / "1.jsonl")
+
+
+def test_a_seal_in_its_high_s_form_is_said(store, case, tmp_path):
+    store.put(case, "request", {"area": "Code"}, record=rid(5))
+    store.export(case, "client", tmp_path / "1.jsonl")
+    lines = (tmp_path / "1.jsonl").read_bytes().split(b"\n")[:-1]
+    seal = json.loads(lines[-1])
+    sig = e.unb64(seal["seal"]["sig"])
+    s = int.from_bytes(sig[32:], "big")
+    seal["seal"]["sig"] = e.b64(sig[:32] + (e.P256_ORDER - s).to_bytes(32, "big"))
+    (tmp_path / "2.jsonl").write_bytes(b"\n".join(lines[:-1] + [e.canonical(seal)]) + b"\n")
+    errors, notes = journal.verify(tmp_path / "2.jsonl")[2:]
+    assert not errors and any("high-S form" in n for n in notes)
+    if shutil.which("node"):
+        out = subprocess.run(["node", str(ROOT / "verify" / "verify.mjs"), str(tmp_path / "2.jsonl")], capture_output=True, text=True).stdout
+        assert "0 wrong" in out and "high-S form" in out
+
+
+def test_an_openssl_that_cannot_check_as_at_a_time_is_refused(store, case, authority, tmp_path, monkeypatch):
+    store.put(case, "request", {"area": "Code"}, record=rid(5))
+    store.export(case, "client", tmp_path / "1.jsonl", tsa=authority.url, ca=authority.ca)
+    shim = tmp_path / "bin"
+    shim.mkdir()
+    real = shutil.which("openssl")
+    (shim / "openssl").write_text(f'#!/bin/sh\nfor a in "$@"; do [ "$a" = -attime ] && {{ echo "ts: Unknown option -attime" >&2; exit 1; }}; done\nexec {real} "$@"\n')
+    (shim / "openssl").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{shim}:{__import__('os').environ['PATH']}")
+    errors = journal.verify(tmp_path / "1.jsonl", authority.ca)[2]
+    assert any("-attime" in line for line in errors)

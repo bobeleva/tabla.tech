@@ -440,20 +440,24 @@ class Store:
     # Points and exports.
 
     def held(self):
-        """What the journals no longer hold of the last point: a journal shorter than it was, or other events at
-        its head. Nobody can do this through the program; it is what a hand on the database file leaves."""
-        last = self.db.execute("SELECT max(seq) FROM points").fetchone()[0]
-        if last is None:
-            return []
-        wrong = []
-        for c, b, s_, size, tree in self.db.execute("SELECT case_id, branch, stream, size, root FROM heads WHERE point = ?",
-                                                    (last,)):
+        """What the journals no longer hold of the points made over them: a journal shorter than a point saw
+        it, or other events under a point, or a point missing from the run. Nobody can do this through the
+        program; it is what a hand on the database file leaves. Points removed from the end together with the
+        events they saw leave nothing here: that shows only against a file given out earlier."""
+        wrong, last = [], None
+        for seq, digest, data in self.db.execute("SELECT seq, id, point FROM points ORDER BY seq"):
+            point = e.parse(data)
+            if seq != (0 if last is None else last[0] + 1) or point.get("prev") != (last[1] if last else None):
+                wrong.append(f"point {seq} does not follow point {last[0] if last else 'none'}: points were removed")
+            last = (seq, digest)
+        for seq, c, b, s_, size, tree in self.db.execute(
+                "SELECT point, case_id, branch, stream, size, root FROM heads ORDER BY point"):
             ids = [e.raw(i) for i, in self.db.execute("SELECT id FROM events WHERE case_id=? AND branch=? AND stream=? "
                                                       "ORDER BY seq LIMIT ?", (c, b, s_, size))]
             if len(ids) < size:
-                wrong.append(f"{s_} holds {len(ids)} events, fewer than the {size} point {last} holds")
+                wrong.append(f"{s_} holds {len(ids)} events, fewer than the {size} point {seq} holds")
             elif e.root([e.leaf(i) for i in ids]) != tree:
-                wrong.append(f"{s_} is not the journal point {last} holds: its first {size} events differ")
+                wrong.append(f"{s_} is not the journal point {seq} holds: its first {size} events differ")
         return wrong
 
     def point(self):
@@ -463,6 +467,9 @@ class Store:
                     for c, b, s in self.db.execute("SELECT DISTINCT case_id, branch, stream FROM events")]
         if not journals:
             raise RuleError("nothing to point at")
+        broken = self.held()
+        if broken:
+            raise RuleError("no point is made over journals that are not what earlier points hold: " + "; ".join(broken))
         with self.command():
             last = self.db.execute("SELECT seq, id FROM points ORDER BY seq DESC LIMIT 1").fetchone()
             heads, leaves, latest = [], [], ""
@@ -510,7 +517,11 @@ class Store:
         when = e.stamped(token)[1]
         if e.parse(data)["at"] > e.skew_after(when):
             raise RuleError(f"the point is dated after its own time-stamp, {when}: the clock that wrote it is wrong")
-        if not vouched(data, token, ca, when):
+        try:
+            good = vouched(data, token, ca, when)
+        except e.NoAttime as error:
+            raise RuleError(str(error)) from None
+        if not good:
             raise RuleError("the token does not verify against that authority")
         self.db.execute("UPDATE points SET token = ? WHERE seq = ?", (token, seq))
 
@@ -529,15 +540,29 @@ class Store:
             if at is None:
                 at = self.point()["seq"]
                 if tsa:
-                    self.stamp_from(at, tsa, ca)
+                    data, = self.db.execute("SELECT point FROM points WHERE seq = ?", (at,)).fetchone()
+                    try:
+                        token = ask_authority(data, tsa)
+                    except (OSError, ValueError) as error:
+                        raise RuleError(f"nothing is given, and no point is kept: {tsa} did not answer ({error})") from None
+                    try:
+                        self.stamp(at, token, ca)
+                    except RuleError as error:
+                        raise RuleError(f"nothing is given, and no point is kept: {error}") from None
             sizes = {s: n for s, n in self.db.execute("SELECT stream, size FROM heads WHERE point = ? AND case_id = ?", (at, case))}
             if not sizes:
                 raise RuleError(f"the case is not under point {at}")
             streams = [s for s in e.AUDIENCE if s in sizes and (
                 e.may_read(recipient, s) == e.YES or s in opened and e.may_read(recipient, s) == e.ASK)]
-            refused = [s for s in opened if s not in streams or e.may_read(recipient, s) == e.YES]
+            refused = [s for s in opened if s not in streams or e.may_read(recipient, s) == e.YES and s not in GUARDED]
             if refused:
                 raise RuleError(f"{', '.join(refused)}: not here, never given to {recipient}, or theirs without a decision")
+            if recipient != "team":
+                unopened = [s for s in streams if s in GUARDED and not opened.get(s, "").strip()]
+                if unopened:
+                    raise RuleError(f"{', '.join(unopened)}: privileged or without prejudice, and no lawyer has signed an "
+                                    f"access policy for this case; give it to {recipient} only by decision, with its ground "
+                                    f"(--open {unopened[0]}=GROUND)")
             why = {(h["stream"], b["of"]) for h, b in state.events.values() if h["kind"] == "reason" and b}
             for s in streams:
                 for digest in state.heads[s][:sizes[s]]:
@@ -599,6 +624,10 @@ class Store:
         return data + [e.canonical({"seal": seal})]
 
 
+# Until a case carries an access policy signed by its lawyer, the streams of legal privilege and of without
+# prejudice talks go to nobody but the team without a decision and its ground, whatever the default table says.
+GUARDED = ("lpp-advice", "lpp-lit", "wp")
+
 def absent(recipient, streams):
     """The streams a recipient reads by default and a file does not hold."""
     return [s for s in e.AUDIENCE if e.may_read(recipient, s) == e.YES and s not in streams]
@@ -651,7 +680,10 @@ def replay(state, events):
 def ask_authority(data, url, timeout=30):
     """A token over these bytes from a time-stamping authority over HTTP (RFC 3161, section 3.4): the query is
     made by openssl, sent as is, and the answer is kept as it came."""
+    import urllib.parse
     import urllib.request
+    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+        raise ValueError("an authority is asked over http or https")
     with tempfile.TemporaryDirectory() as folder:
         (Path(folder) / "p").write_bytes(data)
         made = subprocess.run(["openssl", "ts", "-query", "-data", f"{folder}/p", "-sha256", "-cert", "-out", f"{folder}/q"],
@@ -659,11 +691,23 @@ def ask_authority(data, url, timeout=30):
         if made.returncode:
             raise ValueError("openssl could not make the query")
         query = (Path(folder) / "q").read_bytes()
-    request = urllib.request.Request(url, data=query, headers={"Content-Type": "application/timestamp-query"})
-    with urllib.request.urlopen(request, timeout=timeout) as answer:
-        if answer.headers.get_content_type() != "application/timestamp-reply":
-            raise ValueError(f"the answer is {answer.headers.get_content_type()}, not a time-stamp reply")
-        return answer.read()
+        request = urllib.request.Request(url, data=query, headers={"Content-Type": "application/timestamp-query"})
+        with urllib.request.urlopen(request, timeout=timeout) as answer:
+            if answer.headers.get_content_type() != "application/timestamp-reply":
+                raise ValueError(f"the answer is {answer.headers.get_content_type()}, not a time-stamp reply")
+            token = answer.read()
+        (Path(folder) / "r").write_bytes(token)
+        asked, = _nonces(["-query", "-in", f"{folder}/q"]) or [None]
+        given = _nonces(["-reply", "-in", f"{folder}/r"])
+        if asked is None or given != [asked]:
+            raise ValueError("the answer does not carry the nonce of the query: it is not an answer to it")
+    return token
+
+
+def _nonces(args):
+    """The nonces openssl reads in a time-stamp query or reply."""
+    text = subprocess.run(["openssl", "ts", *args, "-text"], capture_output=True, text=True).stdout
+    return [line.split(":", 1)[1].strip() for line in text.splitlines() if line.strip().startswith("Nonce:")]
 
 
 def vouched(data, token, ca, when=None):
@@ -734,6 +778,9 @@ def _verify(path, ca):
     body = b"".join(line + b"\n" for line in raw[:-1])
     if lines[-1]["seal"]["key"] != sealing or not e.signed(deployment, e.name(e.h("pack", body)), lines[-1]["seal"]):
         errors.append("the seal of the file does not hold")
+    elif e.high_s(lines[-1]["seal"]):
+        notes.append("the seal is in its high-S form, which this program never writes: the file may have been sealed "
+                     "again without the key; compare files by their contents, not by their sha256")
     point = pointed["point"]
     e.check_moment(point["at"])
     if point["deployment"] != pack["deployment"]["id"]:
@@ -801,10 +848,17 @@ def _verify(path, ca):
         if ca is None:
             notes.append(f"the point carries what reads as a time-stamp of {when}; nobody has vouched for it yet: name the "
                          "certificate of its authority with --ca")
-        elif vouched(e.canonical(point), token, ca, when):
-            notes.append(f"everything here existed by {when}, says the time-stamp of that authority")
         else:
-            errors.append("the time-stamp does not verify against that authority")
+            try:
+                good = vouched(e.canonical(point), token, ca, when)
+            except e.NoAttime as error:
+                errors.append(f"the time-stamp is not checked: {error}")
+            else:
+                if good:
+                    notes.append(f"everything here existed by {when}, says the time-stamp of that authority, checked as at "
+                                 "that time and without its revocation status")
+                else:
+                    errors.append("the time-stamp does not verify against that authority")
     if pack["absent"]:
         notes.append("the sender says there is nothing for you in: " + ", ".join(pack["absent"]))
     if pack["withheld"]:

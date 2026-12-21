@@ -486,10 +486,15 @@ def skew_after(moment):
     return later.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
+class NoAttime(RuntimeError):
+    """This openssl cannot check a token as at its own time."""
+
+
 def vouched(data, token, ca, when=None):
     """Whether the token over these bytes was signed by the authority whose certificate this is. With the
-    token's own time, the chain is checked as at that time, so that a stamp outlives its authority's
-    certificate."""
+    token's own time, the chain is checked as at that time, so that a stamp outlives the expiry of its
+    authority's certificate. Revocation is not checked. An openssl that cannot check as at a time is refused,
+    never quietly asked about the present instead."""
     with tempfile.TemporaryDirectory() as folder:
         (Path(folder) / "p").write_bytes(data)
         (Path(folder) / "t").write_bytes(token)
@@ -498,6 +503,12 @@ def vouched(data, token, ca, when=None):
             at = int(datetime.fromisoformat(when.replace("Z", "+00:00")).timestamp())
             command += ["-attime", str(at)]
         run = subprocess.run(command, capture_output=True, text=True)
-        if when is not None and "attime" in run.stderr and "Verification: OK" not in run.stdout:
-            run = subprocess.run(command[:-2], capture_output=True, text=True)  # an openssl without -attime
+        if when is not None and "Verification: OK" not in run.stdout and "attime" in run.stderr.lower():
+            raise NoAttime("this openssl cannot check a time-stamp as at its own time (-attime); use OpenSSL 1.1 or later")
     return "Verification: OK" in run.stdout
+
+
+def high_s(signature):
+    """Whether a signature is in the high-S form, which this program never writes."""
+    data = unb64(signature["sig"])
+    return len(data) == 64 and int.from_bytes(data[32:], "big") > P256_ORDER // 2
