@@ -547,7 +547,7 @@ def test_times_in_one_journal_do_not_count_the_events_of_another(tmp_path):
     case = records.read(store, BLETCHLEY)
     store.export(case, "client", tmp_path / "pack.jsonl")
     state = journal.verify(tmp_path / "pack.jsonl")[0]
-    times = [datetime.fromisoformat(h["recorded_at"]) for h, _ in state.events.values()]
+    times = [datetime.fromisoformat(h["recorded_at"].replace("Z", "+00:00")) for h, _ in state.events.values()]
     gaps = [round((b - a).total_seconds() * 1000) for a, b in zip(times, times[1:])]
     assert all(1 <= g <= 9 for g in gaps) and len(set(gaps)) > 5
     assert {h["clock"] for h, _ in state.events.values()} == {"device"}

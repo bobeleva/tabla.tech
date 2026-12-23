@@ -19,7 +19,7 @@ examiner has reviewed it.
 | Source (`E`) | `evidence.yaml` | what it is; its edition or the moment it describes; the carriers that carry it | what it is about, how many conversations it records |
 | Act (`T`) | `acts.yaml` | kind: said, wrote, approved, issued, did, probed, refused; who; when, or that it is unknown; where it is recorded; established, or a candidate known only from its record | to whom, by which channel, about what; for a probe, the rivals it tells apart, when they were declared and what each predicts |
 | Excerpt (`X`) | `excerpts.yaml` | carrier, source, the address inside the carrier, the text word for word | translation and who made it, who transcribed it |
-| Claim (`K`) | `claims.yaml` | text, kind (state, forecast, count), the act it is made in, the excerpt where it stands | the findings it bears on, what the report prints against it, what would refute it or why nobody can say, the requests it waits for, the verdict, and the narrower claim it holds for where only degraded uses carry it |
+| Claim (`K`) | `claims.yaml` | text, kind (state, forecast, count), the act it is made in, the excerpt where it stands | the findings it bears on, what the report prints against it, what would refute it or why nobody can say, the requests it waits for, the verdict, and the narrower claim it holds for where only degraded uses carry it; in a dispute, whether it is material, to which issue, whom it favours and who contests it, and the number the parties know it by |
 | Finding (`F`, `S`) | `findings.yaml` | title, kind (observation, analysis, version, evaluation, categorical), author, routes into the deal | rivals, the two propositions of an evaluation, reliance while another workstream has yet to confirm it |
 | Use (`U`) | `uses.yaml` | excerpt, target (a claim or a finding), polarity (supports, refutes, limits, neutral), one sentence on what it shows, who recorded it and when; a disposition where it supports or refutes a claim or bears on a finding that goes into the price; for a degraded use of a claim, the narrower claim it carries | scope, window, limit, the live alternative, why an absence would have left a trace |
 
@@ -41,7 +41,7 @@ what may be done with it now, to name it and to price it, and what it awaits.
 
 An excerpt's `at` follows the W3C Web Annotation selectors: a page, a path with lines at a revision (what
 a SWHID records for code, ISO/IEC 18670), a sheet and rows, a query, a media time range, an image region
-(IIIF `xywh`), a message id, a quote with its prefix and suffix, or a search: tool, scope, patterns.
+(IIIF `xywh`), a message id, the UID of a calendar entry, a quote with its prefix and suffix, or a search: tool, scope, patterns.
 `whole: true` addresses the carrier itself, and is allowed only for a use about the carrier.
 
 ## Times
@@ -98,7 +98,9 @@ checked (F.10:4.2). So none of the four values above says that the claim is fals
    conclusion (`concluded_at`). A use with a window reads a source that describes that window.
 6. The verdict on a claim is rebuilt by the rule above and compared with what the report prints.
 7. A carrier a model wrote is never the excerpt of a use that supports or refutes: it says where to look.
-   A use is recorded, and a finding signed, by a person; `drafted_by` names the model.
+   A use is recorded, and a finding signed, by a person; `drafted_by` names the model. A use a model has only
+   proposed names the model in `by`, has the disposition assurance-needed and counts for nothing until a
+   person takes it over.
 8. In a public case, a confidential, privileged or personal carrier keeps no file unless it is redacted,
    and names who holds the original and how the other side gets it.
 9. A conclusion from absence rests on a search with its tool and scope, and says why what was searched
@@ -132,6 +134,20 @@ that does.
 | D5 | Every tool that made a carrier, ran a probe, a search or a hash check names its version: a number such as 1.2 or 1.2.3, a commit or a digest. The check sees that a version is recorded, not that it is right | ISO/IEC 27037 5.3 and 27042: repeatability and reproducibility |
 | D6 | Every evaluation weighs two propositions (the schema enforces it in both sets) | FSR-GUI-0004; ISO 21043-4 |
 | D7 | The case does not sit in a git repository that has a remote, and nothing derived from a privileged carrier is less closed than it. This closes one way a case leaves the examiner's hands; sync folders, mail and AI providers are not checked, and whether anything is privileged is not the check's to decide | Confidentiality, on which privilege depends |
+
+The dispute set also notes where a claim will be pressed: a material claim with nothing that counts; a claim
+that rests, whole or for one of its parts, only on privileged carriers, and so cannot go into an open paper as it
+stands; a claim that rests only on what the side that makes it has said; several claims that stand on the same
+words. What a model has proposed is read as if a person had taken it over, so that these are seen before the
+decision.
+
+`tools/texts.py` reads the files piece by piece: a page, a slide, a message of a mailbox, an entry of a calendar.
+Pages and pictures with no text of their own are read by OCR, and what rests on OCR says so. What was read is
+kept in `texts/` beside the files, as closed as they are, and can be made again at any time.
+
+`tools/intake.py` takes files into a dispute, hashes them again, looks excerpts up in the text of their files,
+lets a person take over what a model proposed, and seals the manifest. A seal made with `--test` comes from an
+authority made on the spot: the check says that it tells nothing about when.
 
 A dispute case is never a sample and never public. The method of analysis itself is a matter for
 ISO/IEC 27041 and 27042; ISO/IEC 27037 covers only collection and preservation.

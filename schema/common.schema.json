@@ -41,6 +41,7 @@
         "time": {"type": "string", "pattern": "^[0-9:.]+(,[0-9:.]+)?$", "description": "Media time range, as in a W3C media fragment t=start,end."},
         "xywh": {"type": "string", "pattern": "^[0-9]+,[0-9]+,[0-9]+,[0-9]+$", "description": "Image region, as in IIIF and W3C media fragments."},
         "message_id": {"type": "string", "minLength": 1},
+        "uid": {"type": "string", "minLength": 1, "description": "An entry of a calendar, by its UID; one of a series has its RECURRENCE-ID after a slash."},
         "quote": {"type": "string", "minLength": 1},
         "prefix": {"type": "string"},
         "suffix": {"type": "string"}

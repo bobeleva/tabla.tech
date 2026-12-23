@@ -16,7 +16,7 @@
       "scope": {"type": "string", "minLength": 1, "description": "The part of the target this use speaks to, when not all of it."},
       "by": {"$ref": "common.schema.json#/$defs/actor"},
       "at": {"$ref": "common.schema.json#/$defs/time"},
-      "drafted_by": {"$ref": "common.schema.json#/$defs/actor", "description": "A model that drafted the use; by is then the person who checked it."},
+      "drafted_by": {"$ref": "common.schema.json#/$defs/actor", "description": "A model that drafted the use; by is then the person who checked it. Until somebody has, by is the model and the disposition is assurance-needed."},
       "disposition": {"$ref": "common.schema.json#/$defs/disposition"},
       "rival": {"type": "string", "minLength": 1, "description": "The live alternative the use leaves open."},
       "narrows": {"type": "string", "minLength": 1, "description": "Required where a degraded use supports or refutes a claim: the narrower claim it carries, which is all it may carry (FPF A.10)."},

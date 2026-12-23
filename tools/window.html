@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tabla</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%232f4b7c'/%3E%3Cpath d='M3 5h10M3 8h10M3 11h6' stroke='white' stroke-width='1.5'/%3E%3C/svg%3E">
+<style nonce="NONCE">
+:root{--bg:#f6f5f2;--card:#fff;--ink:#1d1f23;--mute:#62676f;--line:#dcd9d1;--acc:#2f4b7c;--on:#fff;--ok:#1f6b4a;--diff:#8a5200;--none:#a3342c;--new:#5a4a9c;--mark:#ffe08a}
+@media (prefers-color-scheme:dark){:root{--bg:#15171b;--card:#1f2228;--ink:#e9e8e4;--mute:#a3a8b2;--line:#363a43;--acc:#9db8e8;--on:#15171b;--ok:#7cc9a3;--diff:#e5b05c;--none:#ef9088;--new:#b9aaf2;--mark:#7a6420}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.in,main{max-width:900px;margin:0 auto;padding:0 16px}
+header{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:16px 0 4px}h1{font-size:21px;margin:0;flex:1 1 220px}
+button,input,select,textarea{font:inherit;color:var(--ink)}
+input,select,textarea{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;min-width:0}
+textarea{min-height:150px;resize:vertical;line-height:1.5}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.b{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:7px 13px;cursor:pointer}.b:hover{border-color:var(--acc)}
+.b.main{background:var(--acc);border-color:var(--acc);color:var(--on)}.b:disabled{opacity:.55;cursor:default}
+.l{border:0;background:none;color:var(--acc);padding:2px 0;cursor:pointer;text-align:start}.l:hover{text-decoration:underline}a{color:var(--acc)}
+.bar{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 0}
+.sel{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:8px;margin-top:8px}
+.cnt{display:flex;gap:16px;align-items:center;margin-top:8px;font-size:14px;color:var(--mute)}.cnt span{flex:1}
+.mute,small{color:var(--mute);font-size:14px}small{display:block;font-size:13px}
+h2{font-size:17px;margin:24px 0 8px}h2 span{color:var(--mute);font-weight:400;font-size:14px}h3{font-size:14px;margin:16px 0 4px}
+details.f{background:var(--card);border:1px solid var(--line);border-radius:10px;margin:8px 0}details.f>summary{list-style:none;cursor:pointer;padding:12px 14px;border-radius:10px}
+summary::-webkit-details-marker{display:none}details.f.drop{outline:3px dashed var(--acc);outline-offset:-3px}
+.top{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:14px;color:var(--mute);margin-bottom:4px}.top b{color:var(--ink)}.s{font-weight:600}
+.ok{color:var(--ok)}.diff{color:var(--diff)}.none{color:var(--none)}.new{color:var(--new)}.void{color:var(--mute)}
+.tx{overflow-wrap:anywhere;white-space:pre-wrap}details.f:not([open]) .tx{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}.gone .tx{text-decoration:line-through;color:var(--mute)}
+.body{padding:0 14px 14px;border-top:1px solid var(--line);font-size:15px;overflow-wrap:anywhere}.acts{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}
+ul{margin:0;padding-inline-start:20px}li{margin:6px 0}.j{margin-inline-end:12px}mark{background:var(--mark);color:inherit}
+.box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:10px 0}.bad{border-color:var(--none)}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--bg);color:var(--ink);width:min(720px,calc(100vw - 24px));max-height:calc(100dvh - 32px);padding:18px 20px;overflow:auto}dialog::backdrop{background:#0008}
+dialog h2{margin:0 0 10px}label{display:block;margin:10px 0 0;font-size:14px;color:var(--mute)}label input,label select,label textarea{margin-top:3px;font-size:16px;color:var(--ink)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 12px}.checks{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:4px}.checks label{display:flex;gap:7px;align-items:center;margin:0;color:var(--ink);font-size:15px}.checks input{width:auto;margin:0}
+.end{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:16px}.err{color:var(--none);margin:10px 0 0}#language{width:auto;padding:6px 8px}
+.zone{border:2px dashed var(--line);border-radius:10px;padding:16px;text-align:center;margin-top:8px;background:var(--card)}.zone.on{border-color:var(--acc)}.zone input{position:absolute;width:1px;height:1px;opacity:0}.zone label{display:inline;color:var(--acc);font-size:16px;cursor:pointer;text-decoration:underline}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 16px;max-width:calc(100vw - 32px);z-index:20}
+#toast:empty{display:none}
+</style></head><body>
+<div class="in"><header><h1 id="title" dir="auto">Tabla</h1><select id="language" data-l="language"></select><button class="b" id="recent" data-t="changes"></button><button class="b" id="addfile" data-t="add_file"></button><button class="b main" id="addfact" data-t="new_fact"></button></header>
+<p class="mute" data-t="local_only"></p>
+<div class="box bad" id="wrong" hidden></div><div class="box" id="stray" hidden></div></div>
+<div class="bar"><div class="in"><input id="q" type="search" dir="auto" data-p="search_hint" data-l="search">
+<div class="sel"><select id="show" data-l="which_facts"></select>
+<select id="st" data-l="words_in_files"></select>
+<select id="tr" data-l="field_issues"></select>
+<select id="fv" data-l="field_favours"></select>
+<select id="mo" data-l="to_month"></select></div>
+<div class="cnt"><span id="n" aria-live="polite"></span><button class="l" id="x" data-t="reset"></button></div></div></div>
+<main id="m"></main><dialog id="d"></dialog><div id="toast" role="status"></div>
+<script nonce="NONCE">
+"use strict";
+const $=s=>document.getElementById(s),E=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// The words of the page come with it, in one language. T gives them as text, H for use inside HTML; what is put into them keeps its own direction.
+const G="GIVEN",RTL=document.documentElement.dir=="rtl",T=(k,o={})=>G.words[k].replace(/\{(\w+)\}/g,(_,x)=>RTL?"\u2068"+o[x]+"\u2069":o[x]),H=(k,o)=>E(T(k,o)),B=s=>`<bdi>${E(s)}</bdi>`,COMMA={ar:"\u060c ",zh:"\uff0c"}[G.language]||", ",LIST=G.language=="zh"?"\u3001":COMMA,COLON={fr:"\u00a0: ",zh:"\uff1a"}[G.language]||": ",QUOTE=s=>({fr:"\u00ab\u00a0*\u00a0\u00bb",ru:"\u00ab*\u00bb",el:"\u00ab*\u00bb",es:"\u00ab*\u00bb",ar:"\u00ab*\u00bb"}[G.language]||"\u201c*\u201d").replace("*",()=>s);
+const some=(p,...k)=>k.map(x=>[x,()=>T(p+x)]),named=l=>l.map(([k,f])=>[k,f()]);
+const STATE=some("state_","ok","diff","none","void","new"),MAT=some("","yes","no","unclear"),FAV=some("favours_","claimant","respondent","neutral","unclear"),BASIS=some("basis_","primary","secondary","party","none"),
+  CON=["undisputed","respondent","claimant","unproven","unclear"].map(x=>[x,()=>T("contest_"+x)]),ACC=some("access_","confidential","personal","privileged"),FIELD=["text","when","basis","material","favours","contest","issues","caveats"];
+let A={facts:[],issues:{},series:{},stray:[]},q="";
+const tag={en:"en-GB",zh:"zh-CN",ar:"ar-u-nu-latn-ca-gregory"}[G.language]||G.language,day=new Intl.DateTimeFormat(tag,{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"}),month=new Intl.DateTimeFormat(tag,{month:"long",year:"numeric",timeZone:"UTC"}),year=new Intl.DateTimeFormat(tag,{year:"numeric",timeZone:"UTC"});
+const at=(f,y,m=1,d=1)=>{const t=new Date(Date.UTC(+y,+m-1,+d));return t.getUTCMonth()==+m-1&&t.getUTCDate()==+d?f.format(t):null};
+// Dates as they are kept, 2024-03-05T09:30, are shown the way the language writes them; any other words stay as they are.
+const nice=t=>{t=String(t||"");const m=t.match(/^(\d{4})-(\d\d)$/);if(m)return at(month,m[1],m[2])||t;return t.replace(/(\d{4})-(\d\d)-(\d\d)(?:[T ]?(?=\d\d:)(\d\d:\d\d)(?::\d\d)?(?:Z|[+-]\d\d:\d\d)?)?/g,(s,y,m,d,h)=>{const w=at(day,y,m,d);return w?w+(h?COMMA+h:""):s})};
+const clock=t=>nice(String(t).slice(0,16));
+// 05.03.2024 and 2024-03-05, also in Arabic digits and as Chinese writes a date.
+function key(f){const t=(f.when||"").replace(/[\u0660-\u0669]/g,d=>d.charCodeAt(0)-0x660).replace(/(\d{4})\s*\u5e74\s*(\d{1,2})\s*\u6708(?:\s*(\d{1,2})\s*\u65e5)?/g,(_,y,m,d)=>y+"-"+m.padStart(2,"0")+(d?"-"+d.padStart(2,"0"):""));let m=t.match(/(\d\d)\.(\d\d)\.((?:19|20)\d\d)(?:\D{1,3}(\d\d:\d\d))?/);if(m)return[m[3],m[2],m[1],m[4]||""];m=t.match(/((?:19|20)\d\d)(?:-(\d\d))?(?:-(\d\d))?(?:[T ](\d\d:\d\d))?/);return m?[m[1],m[2]||"00",m[3]||"00",m[4]||""]:["9999","00","00",""]}
+const mon=k=>k.startsWith("9999")?T("no_date"):(([y,m])=>(+m?at(month,y,m):at(year,y))||k)(k.split("-"));
+function prep(f){const k=key(f);f.k=k.join("")+f.id;f.m=k[0]+"-"+k[1];f.z=[f.id,f.when,nice(f.when),f.text,f.caveats].join(" ").toLowerCase();return f}
+const hi=s=>{s=E(s);if(q.length<2)return s;const r=E(q).replace(/[.*+?^${}()|[\]\\]/g,"\\$&");return s.replace(new RegExp(r,"gi"),x=>"<mark>"+x+"</mark>")};
+async function call(p,body){let r;try{r=await fetch(p,body===undefined?{}:{method:"POST",headers:{"X-Tabla":"1","Content-Type":"application/json"},body:JSON.stringify(body)})}catch{throw Error(T("closed"))}
+  const t=r.headers.get("Content-Type")||"",j=t.includes("json")?await r.json():{error:await r.text()};if(!r.ok)throw Error(j.error||T("failed"));return j}
+let tt;const toast=s=>{$("toast").textContent=s;clearTimeout(tt);tt=setTimeout(()=>$("toast").textContent="",5000)},fail=e=>toast(e.message);
+const head=f=>`<div class="top"><b>${E(f.id)}</b><span>${E(nice(f.when))}</span><span class="s ${f.state}">${H("state_"+f.state)}</span>${f.confirmed?`<span class="s ok">${H("by_person")}</span>`:""}${f.new?`<span>${H("added_here")}</span>`:f.touched?`<span>${H("changed_here")}</span>`:""}${f.withdrawn?`<span class="s none">${H("withdrawn")}</span>`:""}</div><div class="tx" dir="auto">${hi(f.text)}</div>`;
+function draw(){q=$("q").value.trim().toLowerCase();const sh=$("show").value,st=$("st").value,tr=$("tr").value,fv=$("fv").value;
+  const F=A.facts.filter(f=>(sh=="gone"?f.withdrawn:!f.withdrawn)&&(!q||f.z.includes(q))&&(!st||f.state==st)&&(!tr||f.issues.includes(tr))&&(!fv||f.favours==fv)&&(!sh||sh=="gone"||(sh=="wait"?!f.confirmed:sh=="sure"?f.confirmed:f[sh]))).sort((a,b)=>a.k<b.k?-1:1);
+  const c={};F.forEach(f=>c[f.m]=(c[f.m]||0)+1);let h="",m="";const open=new Set([...document.querySelectorAll("details.f[open]")].map(d=>d.id));
+  F.forEach(f=>{if(f.m!=m){m=f.m;h+=`<h2 id="m${m}">${mon(m)} <span>${c[m]}</span></h2>`}h+=`<details class="f${f.withdrawn?" gone":""}" id="${E(f.id)}"><summary>${head(f)}</summary></details>`});
+  $("m").innerHTML=h||`<p>${H("nothing_found")}</p>`;$("n").textContent=T("shown",{n:F.length,all:A.facts.length});
+  $("mo").innerHTML=`<option value="">${H("to_month")}</option>`+Object.keys(c).map(k=>`<option value="${k}">${mon(k)} (${c[k]})</option>`).join("");
+  open.forEach(i=>{const d=$(i);if(d)d.open=true})}
+const go=e=>scrollTo({top:e.getBoundingClientRect().top+scrollY-document.querySelector(".bar").offsetHeight-8});
+const list=(h,a)=>a.length?`<h3>${H(h)}</h3><ul>${a.join("")}</ul>`:"",jump=(h,a)=>a.length?`<h3>${H(h)}</h3>${a.map(x=>`<button class="l j" data-j="${E(x)}">${E(x)}</button>`).join("")}`:"";
+const opens=(o,c,p)=>o=="page"?`<a href="/file/${E(c)}${p?"#page="+E(p):""}" target="_blank" rel="noopener">${H("open")}</a>`:o=="system"?`<button class="l" data-show="${E(c)}">${H("open")}</button>`:"";
+const val=(k,v)=>{const l={material:MAT,favours:FAV,basis:BASIS,contest:CON}[k],w=l?.find(x=>x[0]==v);return w?w[1]():k=="when"?nice(v):Array.isArray(v)?v.join(LIST):v};
+function story(l,id){const w=T("did_"+(l.what=="confirm"&&l.after?.assessed_by?"assess":l.what));
+  let d="";if(l.what=="change")d=Object.keys(l.after).map(k=>`<small>${E(FIELD.includes(k)?T("field_"+k):k)}${COMMA}${H("was")}${COLON}${val(k,l.before[k])?B(val(k,l.before[k])):H("empty")}</small><small>${H("became")}${COLON}${val(k,l.after[k])?B(val(k,l.after[k])):H("empty")}</small>`).join("")+(id&&l.before.text!==undefined?`<button class="l" data-back="${l.n}">${H("bring_back")}</button>`:"");
+  else if(l.what=="cite"||l.what=="uncite"){const c=(l.after?.cite||l.before?.cite);d=c?`<small>${[c.kind,c.place,c.note].filter(Boolean).map(B).join(" · ")}</small>`:""}
+  return `<li>${clock(l.at)}${id?"":" "+(l.name?E(l.name):`<button class="l" data-j="${E(l.about)}">${E(l.about)}</button>`)}${COLON}${E(w)}${d}${l.why?`<small>${H("why")}${COLON}${B(l.why)}</small>`:""}</li>`}
+function body(f){const reg=Object.entries(f.register).map(([k,v])=>`${B(k)}${COLON}${B(nice(v))}`);
+  return `<div class="acts">${f.withdrawn?`<button class="b" data-a="restore">${H("do_restore")}</button>`:`<button class="b" data-a="edit">${H("do_edit")}</button><button class="b" data-a="source">${H("do_source")}</button><button class="b" data-a="sure" ${f.confirmed?"disabled":""}>${H(f.confirmed?"is_confirmed":"do_confirm")}</button><button class="b" data-a="rate" ${f.assessed?"disabled":""}>${H(f.assessed?"is_assessed":"do_assess")}</button><button class="b" data-a="drop">${H("do_withdraw")}</button>`}</div>
+<p class="mute">${["basis","material","favours","contest"].map(k=>H("field_"+k)+COLON+(val(k,f[k])?B(val(k,f[k])):H("not_given"))).join(" · ")} · ${H("field_issues")}${COLON}${E(f.issues.join(LIST))||H("none")}</p>${f.withdrawn?`<p>${H("withdrawn")}${COLON}${B(f.withdrawn)}</p>`:""}${f.caveats?`<h3>${H("field_caveats")}</h3><p dir="auto">${E(f.caveats)}</p>`:""}`
++list("found_in_files",f.found.map(h=>`<li><span>${B(QUOTE(h.text))}</span><small>${[h.file,h.place,h.ocr?T("from_picture"):"",h.taken?T("by_person"):""].filter(Boolean).map(B).join(" · ")}</small>${opens(h.open,h.carrier,h.page)}</li>`))
++list("not_word_for_word",f.missing.map(h=>`<li><span>${B(QUOTE(h.quote))}</span>${h.near?`<small>${H("near")}${COLON}${B(QUOTE(h.near))}</small>`:""}</li>`))
++(f.unread.length?`<p class="mute">${H("unread",{names:f.unread.join(LIST)})}</p>`:"")
++list("sources",f.cites.map(s=>`<li>${B(s.kind)}${s.place?COLON+B(s.place):""}<small>${[s.file||s.path,s.access=="privileged"?T("access_privileged"):"",s.have,s.note].filter(Boolean).map(B).join(" · ")}</small>${opens(s.open,s.carrier)} ${f.withdrawn?"":`<button class="l" data-un="${E(s.id)}">${H("remove")}</button>`}</li>`))
++jump("same_event",f.same)+jump("see_also",f.see)+(reg.length?`<h3>${H("from_register")}</h3><p class="mute">${reg.join("<br>")}</p>`:"")
++list("history",f.history.map(l=>story(l,f.id)))}
+const full={};
+async function load(id,look){const d=$(id);if(!d||!d.open)return;try{let f=await call("/api/fact/"+encodeURIComponent(id));fill(f);if(look||f.state=="new"){f=await call("/api/look",{id});fill(f)}}catch(e){fail(e)}}
+function fill(f){full[f.id]=f;const i=A.facts.findIndex(x=>x.id==f.id),old=A.facts[i]||{};const c=prep({id:f.id,when:f.when,text:f.text,state:f.state,material:f.material,favours:f.favours,contest:f.contest,issues:f.issues,caveats:f.caveats,confirmed:f.confirmed,assessed:f.assessed,withdrawn:f.withdrawn,new:f.new,touched:f.history.some(l=>["change","cite","uncite"].includes(l.what))});
+  if(i<0)A.facts.push(c);else A.facts[i]=c;const d=$(f.id);if(!d)return;d.classList.toggle("gone",!!f.withdrawn);d.querySelector("summary").innerHTML=head(c);d.querySelector(".body")?.remove();d.insertAdjacentHTML("beforeend",`<div class="body">${body(f)}</div>`)}
+function show(id){if(!$(id)){reset();if(A.facts.find(f=>f.id==id)?.withdrawn){$("show").value="gone";draw()}}const d=$(id);if(d){if(d.open)load(id);d.open=true;go(d)}}
+function reset(){["q","show","st","tr","fv"].forEach(x=>$(x).value="");draw()}
+async function refresh(){A=await call("/api/all");A.facts.forEach(prep);$("title").textContent=A.title;$("tr").innerHTML=`<option value="">${H("issue_all")}</option>`+Object.entries(A.issues).map(([k,v])=>`<option value="${E(k)}">${E(k)} ${E(v)}</option>`).join("");extra();draw()}
+function extra(){$("wrong").hidden=!A.wrong.length;$("wrong").textContent=A.wrong.length?T("disagree")+COLON+A.wrong.slice(0,5).join("; "):"";
+  $("stray").hidden=!A.stray.length;$("stray").innerHTML=A.stray.length?`<b>${H("stray_files")}</b><ul>${A.stray.map(s=>`<li>${B(s.name)} <button class="l" data-put="${E(s.id)}">${H("tie")}</button></li>`).join("")}</ul>`:""}
+// Dialogs with fields
+const D=$("d");let busy=false;
+function ask(title,inner,button,done){D.innerHTML=`<form method="dialog"><h2>${E(title)}</h2>${inner}<p class="err" role="alert"></p><div class="end"><button class="b" type="button" data-x>${H("cancel")}</button><button class="b main" type="submit">${E(button)}</button></div></form>`;
+  const f=D.querySelector("form"),first=JSON.stringify([...new FormData(f)].map(x=>String(x[1])));
+  const leave=()=>{if(busy)return;const dirty=JSON.stringify([...new FormData(f)].map(x=>String(x[1])))!=first;if(dirty&&!leave.sure){leave.sure=true;f.querySelector(".err").textContent=T("unsaved",{cancel:T("cancel")});return}D.close()};
+  f.querySelector("[data-x]").onclick=leave;D.oncancel=e=>{e.preventDefault();leave()};
+  f.onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;const b=f.querySelector("[type=submit]"),t=b.textContent;b.disabled=true;f.querySelector(".err").textContent="";try{await done(f,s=>b.textContent=s);D.close()}catch(x){f.querySelector(".err").textContent=x.message}finally{busy=false;b.disabled=false;b.textContent=t}};
+  if(!D.open)D.showModal();f.querySelector("textarea,input:not([type=file]),select")?.focus()}
+const opt=(o,v)=>o.map(([a,b])=>`<option value="${E(a)}"${a===v?" selected":""}>${E(b)}</option>`).join(""),own=(o,v)=>v&&!o.some(x=>x[0]===v)?[...o,[v,v]]:o;
+const L=(k,x)=>`<label>${H(k)}${x}</label>`,input=(n,h,more="")=>`<input name="${n}"${h?` placeholder="${H(h)}"`:""} dir="auto" autocomplete="off"${more}>`,none=()=>["",T("not_given")];
+const fields=f=>L("what_happened",`<textarea name="text" dir="auto" required>${E(f.text||"")}</textarea>`)+`<div class="two">${L("field_when",`<input name="when" value="${E(f.when||"")}" placeholder="2024-03-05 09:30" dir="auto" autocomplete="off">`)}
+${L("field_basis",`<select name="basis">${opt(own([none(),...named(BASIS)],f.basis||""),f.basis||"")}</select>`)}${L("field_material",`<select name="material">${opt(named(MAT),f.material||"unclear")}</select>`)}${L("field_favours",`<select name="favours">${opt(named(FAV),f.favours||"unclear")}</select>`)}
+${L("field_contest",`<select name="contest">${opt([none(),...named(CON)],f.contest||"")}</select>`)}${L("field_caveats",input("caveats","",` value="${E(f.caveats||"")}"`))}</div>
+<label>${H("field_issues")}</label><div class="checks">${Object.entries(A.issues).map(([k,v])=>`<label><input type="checkbox" name="issues" value="${E(k)}"${(f.issues||[]).includes(k)?" checked":""}>${E(v)}</label>`).join("")}</div>`;
+const read=f=>{const d=new FormData(f);return{text:d.get("text"),when:d.get("when"),basis:d.get("basis"),material:d.get("material"),favours:d.get("favours"),contest:d.get("contest"),caveats:d.get("caveats"),issues:d.getAll("issues")}};
+const FILE=`<div class="zone" data-zone><label>${H("choose_file")}<input type="file" name="file" multiple></label> ${H("or_drop")}<small data-names></small></div><div class="two">${L("what_closed",`<select name="access">${opt(named(ACC),"confidential")}</select>`)}${L("received",'<input name="got" type="date">')}</div>${L("where_from",input("before","where_from_hint"))}`;
+let picked=[];const names=()=>{const n=D.querySelector("[data-names]");if(n)n.textContent=picked.map(f=>f.name).join(", ")};
+function send(file,f,say){return new Promise((ok,no)=>{const d=new FormData(f),p=new URLSearchParams({name:file.name,access:d.get("access")||"confidential",before:d.get("before")||"",got:d.get("got")||""}),r=new XMLHttpRequest();r.open("POST","/api/file?"+p);r.setRequestHeader("X-Tabla","1");
+  r.upload.onprogress=e=>say(T("copying",{n:Math.round(100*e.loaded/e.total)}));r.onload=()=>{let j={};try{j=JSON.parse(r.responseText)}catch{}r.status==200?ok(j):no(Error(j.error||T("file_refused")))};r.onerror=()=>no(Error(T("file_lost")));r.send(file)})}
+async function attach(id,f,say){const d=new FormData(f);let last,kept=0;for(const file of picked){const c=await send(file,f,say);if(c.held)kept++;say(T("comparing"));last=await call("/api/cite",{id,carrier:c.carrier,kind:d.get("kind")||"",place:d.get("place")||"",note:d.get("note")||"",stamp:null})}return{last,kept}}
+function edit(id){const f=full[id];ask(T("edit_title",{id}),fields(f)+L("why_edit",input("why","optional")),T("save"),async(x,say)=>{const n=read(x);const r=await call("/api/change",{id,new:n,why:new FormData(x).get("why"),stamp:f.stamp});fill(r);say(T("comparing"));load(id,r.state=="new");toast(T(r.history[0]?.n>(f.history[0]?.n||0)?"saved":"unchanged"))})}
+function source(id,files){picked=files||[];ask(T("source_title",{id}),FILE+`<div class="two">${L("what_is_it",input("kind","what_is_it_hint"))}${L("where_look",input("place","where_look_hint"))}</div>`+L("note",input("note","note_hint")),T("add"),async(x,say)=>{const d=new FormData(x);let k=0;if(picked.length)k=(await attach(id,x,say)).kept;else await call("/api/cite",{id,kind:d.get("kind"),place:d.get("place"),note:d.get("note")});
+  await load(id,true);toast(T("source_added")+(k?" "+T("already_held"):""))});names()}
+function fact(){picked=[];const s=Object.entries(A.series);ask(T("new_fact"),L("about",`<select name="letters">${opt(s.map(([k,v])=>[k,`${v} (${k})`]),s[0]?.[0])}</select>`)+fields({})+`<h3>${H("file_if_any")}</h3>`+FILE+`<input type="hidden" name="place"><input type="hidden" name="note">`,T("save"),async(x,say)=>{const r=await call("/api/enter",{letters:new FormData(x).get("letters"),...read(x)});fill(r);draw();let m="";if(picked.length)try{await attach(r.id,x,say)}catch(e){m=" "+T("but_file",{error:e.message})}show(r.id);if(!m)load(r.id,true);toast(T("saved_as",{id:r.id})+m)})}
+function addfile(files){picked=files||[];ask(T("add_file_title"),FILE+L("which_fact",input("to","which_fact_hint",' list="ids"'))+`<datalist id="ids">${A.facts.filter(f=>!f.withdrawn).map(f=>`<option value="${E(f.id)}">${E(f.text.slice(0,70))}</option>`).join("")}</datalist>`,T("add"),async(x,say)=>{if(!picked.length)throw Error(T("choose_first"));const id=new FormData(x).get("to").trim().toUpperCase();if(id&&!A.facts.some(f=>f.id==id))throw Error(T("no_fact",{id}));let k=0;if(id)k=(await attach(id,x,say)).kept;else for(const f of picked)k+=(await send(f,x,say)).held?1:0;
+  await refresh();if(id){show(id);load(id,true)}toast(T(k?"already_held":"file_taken"))});names()}
+function put(cid){ask(T("tie_title"),L("fact_number",input("to",""," required"))+`<div class="two">${L("what_is_it",input("kind","what_is_it_hint"))}${L("where_look",input("place","where_look_hint"))}</div>`,T("do_tie"),async x=>{const d=new FormData(x),id=d.get("to").trim().toUpperCase();await call("/api/cite",{id,carrier:cid,kind:d.get("kind"),place:d.get("place")});await refresh();show(id);load(id,true)})}
+function reason(t,b,must,done){ask(t,L("why",input("why",must?"":"optional",must?" required":"")),b,async x=>done(new FormData(x).get("why")))}
+async function act(id,a){const f=full[id];try{if(a=="edit")return edit(id);if(a=="source")return source(id);
+  if(a=="drop")return reason(T("withdraw_title",{id}),T("do_withdraw"),true,async why=>{fill(await call("/api/withdraw",{id,why,stamp:f.stamp}));draw();toast(T("withdrawn_done",{id,list:T("list_gone")}))});
+  if(a=="restore"){fill(await call("/api/restore",{id,stamp:f.stamp}));$("show").value="";draw();show(id);return}
+  fill(await call("/api/confirm",{id,what:a=="sure"?"fact":"assessment",stamp:f.stamp}));toast(T(a=="sure"?"fact_done":"assessment_done"))}catch(e){fail(e)}}
+async function recent(){try{const r=await call("/api/recent");D.innerHTML=`<h2>${H("changes")}</h2>${r.length?`<ul>${r.map(l=>story(l)).join("")}</ul>`:`<p>${H("no_changes")}</p>`}<div class="end"><button class="b" data-x>${H("close")}</button></div>`;D.querySelector("[data-x]").onclick=()=>D.close();D.oncancel=null;D.showModal()}catch(e){fail(e)}}
+$("m").addEventListener("toggle",e=>{if(e.target.open&&e.target.matches("details.f"))load(e.target.id)},true);
+document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const s=b.dataset,id=b.closest("details.f")?.id;
+  if(s.j){if(D.open)D.close();show(s.j)}else if(s.a)act(id,s.a);else if(s.show)call("/api/show",{carrier:s.show}).catch(fail);else if(s.put)put(s.put);
+  else if(s.un)reason(T("remove_title"),T("do_remove"),false,async why=>{fill(await call("/api/uncite",{id,source:s.un,why,stamp:full[id].stamp}));load(id,true);toast(T("source_removed"))});
+  else if(s.back){const l=full[id].history.find(x=>x.n==s.back);call("/api/change",{id,new:{text:l.before.text},why:G.back_why,stamp:full[id].stamp}).then(r=>{fill(r);load(id,r.state=="new");toast(T("back_done"))}).catch(fail)}});
+D.addEventListener("change",e=>{if(e.target.type=="file"){picked=[...e.target.files];names()}});
+const carries=e=>[...(e.dataTransfer?.types||[])].includes("Files");
+addEventListener("dragover",e=>{if(!carries(e))return;e.preventDefault();document.querySelectorAll(".drop,.zone.on").forEach(x=>x.classList.remove("drop","on"));if(D.open)D.querySelector("[data-zone]")?.classList.add("on");else e.target.closest?.("details.f")?.classList.add("drop")});
+addEventListener("dragleave",e=>{if(!e.relatedTarget)document.querySelectorAll(".drop,.zone.on").forEach(x=>x.classList.remove("drop","on"))});
+addEventListener("drop",e=>{if(!carries(e))return;e.preventDefault();document.querySelectorAll(".drop,.zone.on").forEach(x=>x.classList.remove("drop","on"));const f=[...e.dataTransfer.files];if(!f.length||busy)return;if(D.open){if(D.querySelector("[data-zone]")){picked=f;names()}return}const id=e.target.closest?.("details.f")?.id;id?source(id,f):addfile(f)});
+for(const x of document.querySelectorAll("[data-t]"))x.textContent=T(x.dataset.t);for(const x of document.querySelectorAll("[data-l]"))x.setAttribute("aria-label",T(x.dataset.l));for(const x of document.querySelectorAll("[data-p]"))x.placeholder=T(x.dataset.p);
+$("show").innerHTML=opt([["",T("all_facts")],...["wait","sure","touched","new","gone"].map(x=>[x,T("list_"+x)])]);$("st").innerHTML=opt([["",T("words_all")],...named(STATE)]);$("fv").innerHTML=opt([["",T("favour_all")],...named(FAV)]);
+$("language").innerHTML=opt(Object.entries(G.names),G.language);$("language").addEventListener("change",e=>{document.cookie=`tabla_language=${e.target.value}; SameSite=Strict; Path=/; Max-Age=31536000`;location.reload()});
+let t;$("q").addEventListener("input",()=>{clearTimeout(t);t=setTimeout(draw,200)});["show","st","tr","fv"].forEach(x=>$(x).addEventListener("change",draw));
+$("mo").addEventListener("change",e=>{const x=$("m"+e.target.value);if(x)go(x);e.target.value=""});$("x").onclick=reset;$("addfact").onclick=fact;$("addfile").onclick=()=>addfile();$("recent").onclick=recent;refresh().catch(e=>{$("m").textContent=e.message});
+</script></body></html>

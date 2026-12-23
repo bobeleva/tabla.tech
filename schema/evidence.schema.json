@@ -147,7 +147,7 @@
         "named": {"type": "boolean", "description": "The request's Received cell names the source."},
         "gap": {"type": "string", "minLength": 1, "description": "Why no request covers the source."},
         "method": {"enum": ["examine", "interview", "test"], "description": "OSCAL observation method, in lower case."},
-        "origin": {"enum": ["seller", "seller_at_our_request", "public", "claimant", "respondent", "third_party"]},
+        "origin": {"enum": ["seller", "seller_at_our_request", "public", "claimant", "respondent", "third_party", "unclear"]},
         "printed_as": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
         "edition": {"type": "string", "minLength": 1},
         "as_of": {"$ref": "common.schema.json#/$defs/time"},

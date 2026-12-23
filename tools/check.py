@@ -345,7 +345,8 @@ def rebuild(deal, records, case, report):
     # name; where it does not, the memo's next version has a source to add.
     by_id = {f["id"]: f for f in findings}
     for kid, claim in case.claims.items():
-        cited.setdefault(case.excerpts[claim["excerpt"]]["source"], []).append(kid)
+        if "excerpt" in claim:
+            cited.setdefault(case.excerpts[claim["excerpt"]]["source"], []).append(kid)
         uses = case.uses_of(kid)
         if "verdict" in claim and claim["kind"] != "count":
             report.same(f"claim {kid} verdict", rebuilt_verdict(claim, uses, case.requests), stated_verdict(claim))

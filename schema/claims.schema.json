@@ -5,7 +5,8 @@
   "type": "array",
   "items": {
     "type": "object",
-    "required": ["id", "text", "kind", "act", "excerpt", "findings"],
+    "required": ["id", "text", "kind", "findings"],
+    "anyOf": [{"required": ["act", "excerpt"]}, {"required": ["stated"]}],
     "not": {"required": ["refuted_if", "not_testable"]},
     "additionalProperties": false,
     "properties": {
@@ -21,7 +22,48 @@
       "not_testable": {"type": "string", "minLength": 1, "description": "Why nobody can write that condition. The claim goes back to whoever made it, to be restated."},
       "awaits": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^R[0-9]+$"}, "description": "The requests whose answer the claim cannot be checked without."},
       "verdict": {"enum": ["confirmed", "refuted", "not_checked", "access_refused", "not_testable", "inconclusive"], "description": "What the report prints: one of the two verdicts, or the reason why there is none. The check rebuilds it."},
-      "narrowed": {"type": "string", "minLength": 1, "description": "Where the verdict rests on degraded uses only: the narrower claim it holds for, as the report prints it. The check says when it is missing or out of place."}
+      "narrowed": {"type": "string", "minLength": 1, "description": "Where the verdict rests on degraded uses only: the narrower claim it holds for, as the report prints it. The check says when it is missing or out of place."},
+      "known_as": {"type": "string", "minLength": 1, "description": "The number the parties already know the claim by, in a register or a pleading."},
+      "stated": {"$ref": "#/$defs/person", "description": "The claim was entered by hand, by whom and when, and stands in no document."},
+      "when": {"type": "string", "minLength": 1, "description": "When it happened, as far as it is known, in the words of the register."},
+      "basis": {"type": "string", "minLength": 1, "description": "How it is known: primary (there is an original source), secondary (second hand), party (a party's statement), none (no source); or the words of an imported register."},
+      "cites": {"type": "array", "items": {"$ref": "#/$defs/cite"}, "description": "Where the register says it can be seen, row by row. A citation says where to look; what is found there is an excerpt, and what it shows is a use."},
+      "caveats": {"type": "string", "minLength": 1, "description": "What has to be kept in mind about it, in a person's words."},
+      "event": {"type": "string", "minLength": 1, "description": "The event it tells of. Claims with the same words here are rows about one event."},
+      "see": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "description": "Other claims to read with it, as they are known (known_as)."},
+      "register": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}, "description": "What else an imported register says of it, column by column, as it stands there."},
+      "confirmed": {"$ref": "#/$defs/person", "description": "The person who read the claim as it now stands and stands behind it. A change of the text takes it away."},
+      "withdrawn": {"allOf": [{"$ref": "#/$defs/person"}, {"required": ["why"]}], "description": "Taken out of the register: it stays here, with the reason, and counts for nothing."},
+      "dispute": {
+        "description": "What the claim is to a dispute: whether it matters, to which issue, and who contests it. An assessment, not a verdict.",
+        "type": "object", "additionalProperties": false, "minProperties": 1,
+        "properties": {
+          "material": {"enum": ["yes", "no", "unclear"]},
+          "contest": {"enum": ["undisputed", "respondent", "claimant", "unproven", "unclear"], "description": "respondent, claimant: this side contests it. unproven: nobody contests it openly, and it is not proved."},
+          "contested_by": {"type": "array", "uniqueItems": true, "items": {"$ref": "common.schema.json#/$defs/actor"}, "description": "Who contests it. Empty: nobody, as far as is known."},
+          "favours": {"enum": ["claimant", "respondent", "neutral", "unclear"]},
+          "issues": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "description": "Keys of the issues in case.yaml."},
+          "assessed_by": {"$ref": "common.schema.json#/$defs/actor", "description": "The person who stands behind this assessment. Absent: nobody yet."}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "person": {
+      "type": "object", "required": ["by", "at"], "additionalProperties": false,
+      "properties": {"by": {"$ref": "common.schema.json#/$defs/actor"}, "at": {"$ref": "common.schema.json#/$defs/time"}, "why": {"type": "string", "minLength": 1}}
+    },
+    "cite": {
+      "type": "object", "required": ["id", "kind"], "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^S-[0-9]+$", "description": "The number of the row in the register."},
+        "kind": {"type": "string", "minLength": 1},
+        "carrier": {"$ref": "common.schema.json#/$defs/carrier", "description": "When the file is in the case."},
+        "path": {"type": "string", "minLength": 1, "description": "Where the register says it lies."},
+        "place": {"type": "string", "minLength": 1},
+        "have": {"type": "string", "minLength": 1, "description": "Whether there is a file, in the words of the register."},
+        "note": {"type": "string", "minLength": 1}
+      }
     }
   }
 }

@@ -24,6 +24,20 @@ PARTIES = {"seller", "claimant", "respondent"}
 SEARCH_RESULT = re.compile(r"^0 (matches|rows|results|hits)\b")
 TIME = re.compile(r"^(\d{4})(?:-(\d{2})(?:-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:\d{2}))?)?)?$")
 
+TRIAL_AUTHORITY = "tabla trial authority"  # the name intake.py gives the throwaway authorities it makes
+
+
+def _trial(ca):
+    """Whether the certificate given with --ca is one of the throwaway authorities intake.py makes for a trial."""
+    if not ca:
+        return False
+    try:
+        from cryptography import x509
+        return any(f"CN={TRIAL_AUTHORITY}" in cert.subject.rfc4514_string()
+                   for cert in x509.load_pem_x509_certificates(Path(ca).read_bytes()))
+    except (ValueError, OSError):
+        return False
+
 
 # Times. A time is as precise as it is written; two times conflict only when one is wholly before the other.
 
@@ -237,12 +251,21 @@ def references(c):
             if not carried & set(chain):
                 errors.append(f"{xid}: {excerpt['source']} is not carried by {excerpt['carrier']}")
     for kid, claim in c.claims.items():
-        need(f"{kid}", claim["act"], c.acts, "act")
-        need(f"{kid}", claim["excerpt"], c.excerpts, "excerpt")
+        need(f"{kid}", claim.get("act"), c.acts, "act")
+        need(f"{kid}", claim.get("excerpt"), c.excerpts, "excerpt")
+        for key in ("stated", "confirmed", "withdrawn"):
+            need(f"{kid} {key}", claim.get(key, {}).get("by"), c.actors, "actor")
+        for cite in claim.get("cites", []):
+            need(f"{kid} {cite['id']}", cite.get("carrier"), c.carriers, "carrier")
         for fid in claim["findings"]:
             need(f"{kid} findings", fid, c.findings, "finding")
         for rid in claim.get("awaits", []):
             need(f"{kid} awaits", rid, c.requests, "request")
+        assessed = claim.get("dispute", {})
+        for actor in assessed.get("contested_by", []) + [assessed.get("assessed_by")]:
+            need(f"{kid} dispute", actor, c.actors, "actor")
+        for issue in assessed.get("issues", []):
+            need(f"{kid} dispute", issue, c.case.get("issues", {}), "issue")
     for uid, use in c.uses.items():
         need(f"{uid}", use["excerpt"], c.excerpts, "excerpt")
         if use["target"] not in c.claims and use["target"] not in c.findings:
@@ -366,8 +389,11 @@ def hard(c):
         carrier = c.carriers[c.excerpts[use["excerpt"]]["carrier"]]
         if carrier.get("made_by") in models and use["polarity"] in ("supports", "refutes"):
             errors.append(f"H7 {uid} {use['polarity']} {use['target']} with an excerpt of {carrier['id']}, which a model wrote")
-        if use["by"] in models:
+        if use["by"] in models and use.get("disposition") != "assurance-needed":
             errors.append(f"H7 {uid} is recorded by a model; by names the person who checked it, drafted_by the model")
+    waiting = [uid for uid, use in c.uses.items() if use["by"] in models and use.get("disposition") == "assurance-needed"]
+    if waiting:
+        notes.append(f"{len(waiting)} uses are proposed by a model and count for nothing until a person takes them over: {', '.join(waiting)}")
     for fid, finding in c.findings.items():
         if finding.get("author") in models:
             errors.append(f"H7 {fid}: a model cannot be the author; author names the person, drafted_by the model")
@@ -538,6 +564,8 @@ def dispute(c):
                 if gap > timedelta(0):
                     notes.append(f"D4 the manifest was stamped {_duration(gap)} after the last intake, {last['id']} of "
                                  f"{last['carrier']}: until then its hashes rested on the examiner's word")
+            if stamp.get("test") or _trial(c.ca):
+                notes.append("D4 the time-stamp is from an authority made for a trial: it says nothing about when")
 
     # D5. Every tool names its version.
     def versioned(tool):
@@ -572,7 +600,56 @@ def dispute(c):
         if derived.get("carrier") in c.carriers and c.carriers[derived["carrier"]]["access"] == "privileged" \
                 and carrier["access"] != "privileged":
             errors.append(f"D7 {cid} is made from privileged {derived['carrier']} and is not marked privileged")
-    return errors, notes
+
+    return errors, notes + weak_points(c)
+
+
+def weak_points(c):
+    """Where a claim will be pressed: notes on the claims of a dispute, nothing that fails the run.
+
+    What a model has proposed is read here as if a person had taken it over, so the weak point is seen before
+    the decision and not after it.
+    """
+    notes, places, said = [], {}, {}
+    models = {aid for aid, actor in c.actors.items() if actor["kind"] == "model"}
+    name = {kid: f"{kid} ({claim['known_as']})" if claim.get("known_as") else kid for kid, claim in c.claims.items()}
+    for kid, claim in c.claims.items():
+        if "withdrawn" in claim:
+            continue
+        aimed = [u for u in c.uses_of(kid) if u["polarity"] in ("supports", "refutes")]
+        counted = [u for u in aimed if u.get("disposition") in COUNTING]
+        live = counted + [u for u in aimed if u["by"] in models and u.get("disposition") == "assurance-needed"]
+        if claim.get("dispute", {}).get("material") == "yes" and not counted:
+            notes.append(f"{name[kid]} is material and has nothing that counts" + (": it waits for a person" if live else ", and nothing is proposed"))
+        parts = {}
+        for u in live:
+            parts.setdefault(u.get("scope", ""), set()).add(c.excerpts[u["excerpt"]]["carrier"])
+        closed = {part: carriers for part, carriers in parts.items() if all(c.carriers[cid]["access"] == "privileged" for cid in carriers)}
+        if closed and len(closed) == len(parts):
+            notes.append(f"{name[kid]} rests only on privileged carriers ({', '.join(sorted(set().union(*closed.values())))}): not for an open paper")
+        else:
+            for part, carriers in closed.items():
+                notes.append(f"{name[kid]} rests for one part ({part or 'the whole'}) only on privileged carriers ({', '.join(sorted(carriers))}): that part is not for an open paper")
+        maker = c.acts[claim["act"]]["performer"] if "act" in claim else claim["stated"]["by"]
+        side = c.actors.get(maker, {}).get("side")
+        if side and live and all(c.sources[c.excerpts[u["excerpt"]]["source"]]["origin"] == side for u in live):
+            notes.append(f"{name[kid]} rests only on what the {side}, who makes it, has said")
+        shown = frozenset((c.excerpts[u["excerpt"]]["carrier"], " ".join(c.excerpts[u["excerpt"]]["text"].split()), u["polarity"]) for u in live)
+        if shown:
+            places.setdefault(shown, []).append(name[kid])
+        for u in live:
+            text = " ".join(c.excerpts[u["excerpt"]]["text"].split())
+            if len(text) >= 60:
+                said.setdefault(text, {}).setdefault(name[kid], set()).add(c.excerpts[u["excerpt"]]["carrier"])
+    for same in places.values():
+        if len(same) > 1:
+            notes.append(f"{', '.join(same)} stand on the same words of the same carriers: one claim written twice, or a place that shows more than one thing")
+    told = {frozenset(same) for same in places.values()}
+    for claims in said.values():
+        if len(claims) > 1 and frozenset(claims) not in told:
+            told.add(frozenset(claims))
+            notes.append(f"{', '.join(claims)} rest on the same words in different carriers ({', '.join(sorted(set().union(*claims.values())))}): one event may be counted twice")
+    return notes
 
 
 def check(c):

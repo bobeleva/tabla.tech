@@ -80,13 +80,20 @@ Built and run on every push:
   OpenTimestamps and a Rekor log, exports that are read back before they are given, erasure, and the second
   reader, by edition 1.3 of the format;
 - the records (actors, carriers, sources, acts, excerpts, claims, findings, uses) and both sets of checks;
-- section 4 of the method, sampling: how many items to look at, what may be said afterwards, when to stop.
+- section 4 of the method, sampling: how many items to look at, what may be said afterwards, when to stop;
+- the intake of a dispute kept as a folder: files copied in and hashed, their custody begun, quotations looked
+  up in the text of each file (OCR for pictures where tesseract or a Mac's own Vision is there; neither is run
+  on a push), what a model
+  proposed counting for nothing until a person takes it over, and the manifest sealed with a time-stamp;
+- the desk and its window, a page on this machine only, where a person adds files, corrects and enters claims
+  and confirms them, each change a chained line of `history.jsonl`.
 
 Next:
 
-- Records go into a journal by import from YAML, and `project` writes them back out. A window for working on a
-  case that writes straight into the journal, and the intake of files and mail, come next; YAML then stays
-  only as a format of exchange.
+- Records go into a journal by import from YAML, and `project` writes them back out. The intake and the window
+  work on a case folder: they write its YAML and a history of each change, which is chained but not signed or
+  stamped, so whoever holds the folder can write it anew. A window that writes straight into the journal comes
+  next; YAML then stays only as a format of exchange.
 - A dispute is still checked in its folder, from YAML the examiner wrote, where its manifest and token lie:
   `journal.py check` refuses one, and the checks see that a fixity check is recorded, not that it was run.
 - Encryption of content in the store, with the case key recovered by two holders of three. Until then, keep
@@ -129,6 +136,36 @@ side, each file read by both readers.
 - `verify/verify.mjs`: the second reader. `vectors/format-1.json`: the bytes and hashes both must give.
 - `tools/check.py` and `tools/evidence.py`: validate the records, run the hard and soft checks of the case's
   set, rebuild what the memo derives, and report what differs.
+- `tools/intake.py`: files into a dispute, with their hashes and custody; quotations looked up in the files; a
+  person taking over what a model proposed; the manifest and its time-stamp. Only `seal --tsa` uses the
+  network: it sends the manifest's hash, and nothing else, to that authority.
+- `tools/desk.py`, `tools/window.py`: what a person does to the register of a dispute, and the window it is done in, a
+  page on this machine only: add a file, correct a claim, enter a new one, confirm it, take it out. Each change to a
+  claim is a line of `history.jsonl`, with what was there before and why it was changed; `desk.py verify CASE` says
+  whether `claims.yaml` was changed past it. It also finishes a change the machine stopped in the middle of, and
+  cannot tell that from a hand change to the claim of the last change, which it writes over without a word. The
+  other records are not in the history: the sources, excerpts and proposed uses the window adds when it reads a
+  file, the seal it makes again, and whatever `intake.py` or a hand changes. The history is not signed or stamped
+  yet.
+- `tools/say.py`, `tools/words/`: what a person reads in the window, in Arabic (from right to left), Chinese,
+  English, French, Greek, Russian and Spanish. The reader chooses one in the page; until then it is the language
+  of the case (`language` in `case.yaml`), else the one the browser asks for. What the desk itself writes into
+  the records is written in the language of the case and stays as written; `window.py` prints in it too, and the
+  other commands speak English. The translations were made by a language model and no lawyer has read them yet:
+  corrections are welcome. One more language is one more file in `words/`, a line in `say.py` and one in
+  `schema/case.schema.json`.
+- `tools/texts.py`, `tools/mac_read.swift`: the text of each file, piece by piece (messages, mailboxes, slides,
+  calendar entries), with OCR for pictures, so that quotations can be looked up in it. PDFs are read with
+  poppler (`pdftotext`, `pdftoppm`) and pictures with tesseract; on a Mac with the system's PDFKit and Vision,
+  through `mac_read.swift`, compiled once into the user's cache folder with `swiftc` (Xcode's command-line
+  tools). Pictures are read in the languages the case names in `file_languages`, or in its own and English;
+  tesseract needs the data of each, and says which is missing. In pictures Chinese is read in simplified
+  characters; a picture of traditional ones is for a person to read. Vision does not read Greek: with Greek
+  among the languages, a Mac needs tesseract and poppler too (`brew install tesseract tesseract-lang poppler`),
+  and until then says of a picture that it was not read. Quotations are compared without the marks of direction,
+  vowel signs, stretched letters and letter forms of Arabic, and a Chinese quotation of three characters is long
+  enough to look up. In a picture an accent on a Latin or Greek letter does not count either, and a letter may
+  be read as its twin of another alphabet, a Greek or Russian capital A as the Latin one.
 - `tools/sampling.py`: section 4 of the method, in exact arithmetic and without packages, with the order in
   which a sample is drawn so that anybody can repeat it; `python tools/sampling.py tables` prints the tables
   of the method.
@@ -153,7 +190,8 @@ side, each file read by both readers.
 - `tests/`: each hard check fails on a record broken for it; the journal and both readers agree on sound files
   and refuse broken ones; a small dispute case, with real files, a custody chain and a token from a throwaway
   time-stamping authority, passes the stricter set. Its token comes from an authority whose certificate the test
-  gives from outside the case: the test shows how D4 works, not a time anyone else should trust.
+  gives from outside the case: the test shows how D4 works, not a time anyone else should trust. The intake, the
+  desk and its window, and the reading of texts are tried on the same kind of case, with an invented story.
 
 ## Running it
 
@@ -161,6 +199,20 @@ side, each file read by both readers.
 pip install -r requirements.txt
 python -m pytest tests
 ```
+
+The window of a dispute. The case folder must already hold `case.yaml` (profile `dispute`, a title, an examiner who
+is a person) and `evidence.yaml` with its actors, carriers and sources, the last two empty lists at first; a model
+among the actors, or quotations it finds are not offered. `intake.py` takes files into it, but does not make it.
+
+```
+python tools/window.py CASE
+```
+
+It listens on 127.0.0.1:8377 and writes into the case folder its key (`.window-key`), `inbox/`, `texts/` with the
+text of every file it read, `checks.json` and `history.jsonl`. None of these is in the manifest, and `texts/` is as
+closed as the files themselves. The window holds the records in memory and writes them back whole: while it is
+open, change the folder through it only, not by hand or with `intake.py`. With `--no-browser` it prints the
+address with its key.
 
 The sample into a journal, checked there, and the client's copy read by both readers:
 
@@ -185,6 +237,12 @@ the case:
 ```
 python tools/check.py CASE --ca authority.pem
 ```
+
+`intake.py seal --tsa URL --ca FILE` keeps a copy of that certificate in the case, for the record; the check does
+not trust it. `seal --test` stamps with an authority made on the spot and thrown away, whose certificate exists
+only in the case; the window, after each file it takes in, seals the case again the same way, if its stamp is such
+a trial one. The check notes a trial stamp, by the flag or by the authority's name: it says nothing about when.
+The window does not write over a real stamp, so a file taken in after one fails D1 until the case is sealed again.
 
 Each check exits with 1 when a record does not fit its schema, a hard check fails, a rebuilt value differs or a
 file does not verify. Notes never fail it.
