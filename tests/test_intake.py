@@ -203,6 +203,7 @@ def test_the_same_words_in_two_carriers_are_named(case):
     assert "K1 (R-1), K2 (R-2) rest on the same words in different carriers (C1, C2): one event may be counted twice" in out
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a store needs a POSIX system")
 def test_the_assessment_survives_the_journal(case, tmp_path):
     store = journal.Store(tmp_path / "store")
     records.write(store.state(records.read(store, case)), tmp_path / "back", store)

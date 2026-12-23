@@ -11,11 +11,11 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
       - run: pip install -r requirements.txt pytest opentimestamps  # opentimestamps: tests hold our proofs to its bytes
@@ -41,3 +41,15 @@ jobs:
             python tools/journal.py project "$store.team.jsonl" "$store.again"
             python tools/check.py "$store.again"
           done
+
+  windows:  # the desk, its window and the reader; the journal needs a POSIX system
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt pytest pillow reportlab
+      - run: choco install tesseract poppler -y --no-progress
+      - run: echo "C:\Program Files\Tesseract-OCR" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - run: python -m pytest tests/test_desk.py tests/test_languages.py tests/test_texts.py tests/test_intake.py -q -rs

@@ -2,8 +2,9 @@
 
 A piece is a page of a PDF, a slide, a message of a mailbox, an entry of a calendar, or the whole of any other file. Where a page or a
 picture holds no text of its own, it is read by tesseract, if that is installed, and says so (`how: ocr`): what
-OCR read is a place to look at, and a person still looks at the page. On a Mac the system's own PDFKit and Vision do
-it, through `mac_read.swift`, compiled once; Vision does not read Greek, so with Greek it is tesseract there too.
+OCR read is a place to look at, and a person still looks at the page. On a Mac the system's own Vision reads as well,
+through `mac_read.swift`, compiled once, and where both are there both read: each finds words the other misses. The
+text of a PDF comes from pdftotext; on a Mac without it, from the system's PDFKit.
 
 What was read is kept beside the case, in `texts/`, under the sha256 of the file, so a file is read once. The
 folder holds nothing that cannot be made again, and may be deleted; it is as closed as the files themselves.
@@ -24,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unicodedata
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -46,6 +48,7 @@ ALIKE = {  # what OCR takes for one another, small or capital: l, I and 1, O and
 }
 TWINS = {ch: "".join(sorted({ch, *ALIKE.get(ch, "").split(), *(k for k, v in ALIKE.items() if ch in v.split())})) for ch in {*ALIKE, *"".join(ALIKE.values()).replace(" ", "")}}
 TWINS.update({"0": "0o", "1": "1ilı", "3": "3"})  # a number quoted is not found in the letters of another alphabet
+COMPILING = threading.Lock()
 HAN = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")
 
 
@@ -256,38 +259,24 @@ def mac():
     if sys.platform != "darwin" or not shutil.which("swiftc"):
         return None
     made = Path.home() / "Library/Caches/tabla" / f"mac_read-{hashlib.sha256(source.read_bytes()).hexdigest()[:12]}"
-    if not made.exists():
-        made.parent.mkdir(parents=True, exist_ok=True)
-        half = made.with_suffix(f".{os.getpid()}")
-        subprocess.run(["swiftc", "-O", str(source), "-o", str(half)], check=True, capture_output=True)
-        half.replace(made)
+    with COMPILING:
+        if not made.exists():
+            made.parent.mkdir(parents=True, exist_ok=True)
+            half = made.with_suffix(f".{os.getpid()}")
+            subprocess.run(["swiftc", "-O", str(source), "-o", str(half)], check=True, capture_output=True)
+            half.replace(made)
     return made
 
 
-def system(languages):
-    """The Mac's own reader, where it is the one to read in these languages; None where that is tesseract."""
-    knows = all(LANGUAGES[code][2] for code in languages)
-    return mac() if knows or not (shutil.which("pdftotext") and shutil.which("tesseract")) else None
+def vision(own, path, languages):
+    """The pieces the Mac's own reader finds in a file, or None where it fails."""
+    try:
+        return json.loads(run(str(own), str(path), *(LANGUAGES[code][2] for code in languages)))
+    except subprocess.CalledProcessError:
+        return None
 
 
-def lacking(languages):
-    """The languages, as tesseract names them, that nothing here reads in a picture."""
-    if system(languages):
-        return [name for name, vision in (LANGUAGES[code][1:] for code in languages) if not vision]
-    has = run("tesseract", "--list-langs").split() if shutil.which("tesseract") else []
-    return [LANGUAGES[code][1] for code in languages if LANGUAGES[code][1] not in has]
-
-
-def no_data(languages):
-    """Read without them, a page would come out as noise and pass for read."""
-    if system(languages):
-        lacks = "macOS does not read {}: install tesseract with its data, and poppler"
-    else:
-        lacks = "tesseract has no data for {}: install it" if shutil.which("tesseract") else "nothing here reads {} in a picture: install tesseract with its data"
-    return lacks.format(", ".join(lacking(languages))) + ", or name other file_languages in case.yaml"
-
-
-def seen(image, languages):
+def tesseract(image, languages):
     """The words tesseract reads in a picture, or None where it fails. Thread limits keep several runs from fighting over
     the same cores; it is given the picture and not its path, since on a Mac it looks for a path in /tmp elsewhere."""
     env, picture = {**os.environ, "OMP_THREAD_LIMIT": "1"}, Path(image).read_bytes()
@@ -302,53 +291,77 @@ def seen(image, languages):
     return text
 
 
+def readers(languages):
+    """What reads pictures here, each with the languages of these it knows."""
+    found, own = [], mac()
+    if own and (known := [code for code in languages if LANGUAGES[code][2]]):
+        found.append((known, lambda image: None if (read := vision(own, image, known)) is None else "\n".join(piece["text"] for piece in read)))
+    if shutil.which("tesseract"):
+        has = run("tesseract", "--list-langs").split()
+        if ready := [code for code in languages if LANGUAGES[code][1] in has]:
+            found.append((ready, lambda image: tesseract(image, ready)))
+    return found
+
+
+def look_at(image, languages, by):
+    """The words of a picture as each reader sees them, and whether it was read in all of the languages: where it was
+    not, what came out is noise in part, and it is said to be unread."""
+    seen, read = [], set()
+    for known, reader in by:
+        text = reader(image)
+        if text is not None:
+            seen.append(text)
+            read.update(known)
+    return "\n".join(seen), "ocr" if read >= set(languages) else "unread"
+
+
+def lacking(languages, kind=""):
+    """The languages, as tesseract names them, that nothing here reads in a picture, or in a page of a PDF."""
+    if kind == ".pdf" and not shutil.which("pdftoppm"):  # nothing but the Mac's own reader makes a picture of a page
+        known = [code for code in languages if LANGUAGES[code][2]] if mac() and not shutil.which("pdftotext") else []
+    else:
+        known = [code for codes, _ in readers(languages) for code in codes]
+    return [LANGUAGES[code][1] for code in languages if code not in known]
+
+
 def pdf(path, languages):
     pages = run("pdftotext", "-raw", str(path), "-").split("\f")
     if pages and not pages[-1].strip():
         pages.pop()
     pieces = [{"at": {"page": n}, "how": "text", "text": text} for n, text in enumerate(pages, 1)]
     blank = [piece for piece in pieces if weight(words(piece["text"])) < MANY]
-    if blank and lacking(languages):
-        print(no_data(languages), file=sys.stderr)
-        for piece in blank:  # what little text they have is kept, and they are said to be unread
+    if blank and not shutil.which("pdftoppm"):
+        for piece in blank:
             piece["how"] = "unread"
     elif blank:
+        by = readers(languages)
         with tempfile.TemporaryDirectory() as made, ThreadPoolExecutor(os.cpu_count() or 1) as pool:
             def one(piece):
                 n = str(piece["at"]["page"])
                 subprocess.run(["pdftoppm", "-r", "300", "-gray", "-png", "-singlefile", "-f", n, "-l", n, str(path), f"{made}/{n}"], check=True, capture_output=True)
-                return seen(f"{made}/{n}.png", languages)
-            for piece, text in zip(blank, pool.map(one, blank)):
-                if text is None:
-                    piece["how"] = "unread"
+                return look_at(f"{made}/{n}.png", languages, by)
+            for piece, (text, how) in zip(blank, pool.map(one, blank)):
+                if how == "unread":  # what little text it has is kept
+                    piece.update(how=how, text=f"{piece['text']}\n{text}")
                 elif words(text):
-                    piece.update(how="ocr", text=text)
+                    piece.update(how=how, text=text)
     return pieces
 
 
 def pieces(path, languages=("en",)):
     """Everything a file says, as pieces; an empty list when nothing here can read it. Pictures are read in these languages."""
     path, kind = Path(path), Path(path).suffix.lower()
-    own = system(languages) if kind == ".pdf" or kind in IMAGES else None
-    if own:
-        missing = lacking(languages)
-        if missing and kind in IMAGES:
-            raise RuntimeError(no_data(languages))
-        found = json.loads(run(str(own), str(path), *([] if missing else (LANGUAGES[code][2] for code in languages))))
-        if any(piece["how"] == "unread" for piece in found):
-            print(no_data(languages), file=sys.stderr)
-    elif kind == ".pdf":
-        if shutil.which("pdftotext") is None:
-            raise RuntimeError("pdftotext is not installed")
+    if kind == ".pdf" and shutil.which("pdftotext"):
         found = pdf(path, languages)
+    elif kind == ".pdf":
+        if not (own := mac()):
+            raise RuntimeError("pdftotext is not installed")
+        found = vision(own, path, [code for code in languages if LANGUAGES[code][2]]) or []
+        if lacking(languages, kind):
+            found = [{**piece, "how": "unread"} if piece["how"] == "ocr" else piece for piece in found]
     elif kind in IMAGES:
-        if not shutil.which("tesseract"):
-            found = [{"at": {}, "how": "unread", "text": ""}]
-        elif lacking(languages):
-            raise RuntimeError(no_data(languages))
-        else:
-            text = seen(path, languages)
-            found = [{"at": {}, "how": "unread" if text is None else "ocr", "text": text or ""}]
+        text, how = look_at(path, languages, readers(languages))
+        found = [{"at": {}, "how": how, "text": text}]
     elif kind == ".eml":
         found = [{**message(path.read_bytes()), "at": {}}]
     elif kind == ".mbox":
@@ -373,17 +386,19 @@ def pieces(path, languages=("en",)):
         found = [{**entry, "how": how} for entry in (calendar(text) if kind == ".ics" else [{"at": {}, "text": text}])]
     else:
         found = []
+    if any(piece["how"] == "unread" for piece in found) and (missing := lacking(languages, kind)) and kind in (".pdf", *IMAGES):
+        print(f"{path.name}: nothing here reads {', '.join(missing)} in it: install tesseract with its data, and poppler, or name other file_languages in case.yaml", file=sys.stderr)
     return [piece for piece in found if piece["text"].strip() or piece["how"] == "unread"]
 
 
 def kept(case, carrier, languages=("en",)):
     """The pieces of a carrier's file, read once and kept under its sha256; read again when OCR is asked for in other languages."""
-    store, languages = case / "texts" / f"{carrier['sha256']}.json", list(languages)
+    store, languages, kind = case / "texts" / f"{carrier['sha256']}.json", list(languages), Path(carrier["path"]).suffix.lower()
     if store.exists():
         before = json.loads(store.read_text(encoding="utf-8"))
         hows = {p["how"] for p in before["pieces"]}
-        again = (not hows or hows & {"ocr", "unread"}) and before["languages"] != languages or "unread" in hows and not lacking(languages)
-        if not again or Path(carrier["path"]).suffix.lower() in PLAIN:
+        again = (not hows or hows & {"ocr", "unread"}) and before["languages"] != languages or "unread" in hows and not lacking(languages, kind)
+        if not again or kind in PLAIN:
             return before["pieces"]
     found = pieces(case / "data" / carrier["path"], languages)
     store.parent.mkdir(exist_ok=True, mode=0o700)

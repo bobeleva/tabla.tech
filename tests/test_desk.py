@@ -211,7 +211,8 @@ def ask(desk):
 
 
 def test_nobody_else_gets_in(ask, desk):
-    assert (desk.case / ".window-key").stat().st_mode & 0o77 == 0
+    if sys.platform != "win32":  # there the folder of the user is what keeps others out, and a file has no such bits
+        assert (desk.case / ".window-key").stat().st_mode & 0o77 == 0
     assert ask("GET", "/api/all", Cookie=None)[0] == 403
     assert ask("GET", "/", Cookie="tabla=guess")[0] == 403
     assert ask("GET", "/api/all", Host="evil.example")[0] == 403, "a name that points here is not this machine's"

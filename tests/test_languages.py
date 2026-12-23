@@ -215,47 +215,50 @@ def test_the_languages_of_the_files():
 
 
 @pytest.mark.skipif(not shutil.which("tesseract"), reason="needs tesseract")
-def test_a_language_tesseract_lacks_is_said(tmp_path, monkeypatch):
+def test_a_language_tesseract_lacks_is_said(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(texts, "run", lambda *_: "List of available languages (2):\neng\nosd\n")
     monkeypatch.setattr(texts, "mac", lambda: None)
     (tmp_path / "p.png").write_bytes(b"")
-    with pytest.raises(RuntimeError, match="no data for ara, chi_sim"):
-        texts.pieces(tmp_path / "p.png", ("ar", "en", "zh"))
+    assert [p["how"] for p in texts.pieces(tmp_path / "p.png", ("ar", "en", "zh"))] == ["unread"] and "nothing here reads ara, chi_sim" in capsys.readouterr().err
 
 
-def test_a_mac_without_tesseract_says_that_it_cannot_read_greek(case, tmp_path, monkeypatch, capsys):  # noqa: F811
-    """Vision has no Greek: read without it, a page would be noise and pass for read."""
-    asked = []
-    pages = [{"at": {"page": 1}, "how": "text", "text": SENTENCE["el"]}, {"at": {"page": 2}, "how": "unread", "text": ""}]
-    def reader(*command):
-        asked.append(command[2:])
-        return json.dumps(pages if not command[2:] else [{**p, "how": "ocr"} for p in pages])
+def test_what_reads_a_picture_and_what_is_unread(case, tmp_path, monkeypatch, capsys):  # noqa: F811
+    """A Mac's own reader has no Greek: read by it alone, a page would be noise and pass for read."""
+    asked, there, data = [], set(), {"eng", "ell"}
+    pages = [{"at": {"page": 1}, "how": "text", "text": SENTENCE["el"]}, {"at": {"page": 2}, "how": "ocr", "text": "n6e"}]
+    def run_(*command):
+        asked.append(command)
+        if command[0] == "tesseract":
+            return "\n".join(["List (2):", *data])
+        return SENTENCE["el"] + "\f\f" if command[0] == "pdftotext" else json.dumps(pages if command[1].endswith(".pdf") else [{"at": {}, "how": "ocr", "text": "by the Mac"}])
     monkeypatch.setattr(texts, "mac", lambda: Path("/mac_read"))
-    monkeypatch.setattr(texts.shutil, "which", lambda name: None)
-    monkeypatch.setattr(texts, "run", reader)
+    monkeypatch.setattr(texts.shutil, "which", lambda name: name if name in there else None)
+    monkeypatch.setattr(texts, "run", run_)
+    monkeypatch.setattr(texts, "tesseract", lambda image, languages: "by tesseract in " + " ".join(languages))
     (tmp_path / "two.pdf").write_bytes(b"%PDF-1.4 two")
     (tmp_path / "p.png").write_bytes(b"p")
-    found = texts.pieces(tmp_path / "two.pdf", ("el", "en"))
-    assert asked == [()] and [p["how"] for p in found] == ["text", "unread"] and "macOS does not read ell" in capsys.readouterr().err
-    with pytest.raises(RuntimeError, match="macOS does not read ell"):
-        texts.pieces(tmp_path / "p.png", ("el", "en"))
-    texts.pieces(tmp_path / "two.pdf", ("ar", "en"))
-    assert asked[1:] == [("ar-SA", "en-US")]
+    hows = lambda name, *languages: [p["how"] for p in texts.pieces(tmp_path / name, languages)]
+    assert hows("two.pdf", "ar", "en") == ["text", "ocr"] and asked[-1][2:] == ("ar-SA", "en-US") and hows("p.png", "ar", "en") == ["ocr"]
+    assert not capsys.readouterr().err
+    assert hows("two.pdf", "el", "en") == ["text", "unread"] and hows("p.png", "el", "en") == ["unread"] and "nothing here reads ell" in capsys.readouterr().err
     desk = desks.Desk(case, "P1", ("el", "en"))  # noqa: F811
     cid, _ = desk.take(tmp_path / "two.pdf", "two.pdf")
     carrier = next(c for c in desk.evidence["carriers"] if c["id"] == cid)
-    for _ in range(2):
-        assert "unread" in {p["how"] for p in texts.kept(case, carrier, ("el", "en"))}
-    assert len(asked) == 3, "not read again while nothing has changed"
-    monkeypatch.setattr(texts.shutil, "which", lambda name: name)
-    assert texts.system(("ar", "en")) and not texts.system(("el", "en")), "with tesseract there, Greek is for it and the rest stays"
+    texts.kept(case, carrier, ("el", "en"))
+    before = len(asked)
+    assert "unread" in {p["how"] for p in texts.kept(case, carrier, ("el", "en"))} and len(asked) == before, "not read again while nothing has changed"
+    there.add("tesseract")
+    assert texts.pieces(tmp_path / "p.png", ("el", "en"))[0] == {"at": {}, "how": "ocr", "text": "by the Mac\nby tesseract in el en"}, "both read"
+    data.remove("ell")
+    assert hows("p.png", "el", "en") == ["unread"] and hows("p.png", "ru", "en") == ["ocr"]
     monkeypatch.setattr(texts, "mac", lambda: None)
-    monkeypatch.setattr(texts.shutil, "which", lambda name: None)
-    assert "unread" in {p["how"] for p in texts.kept(case, carrier, ("el", "en"))}, "nor where nothing reads pictures at all"
-    assert [p["how"] for p in texts.pieces(tmp_path / "p.png")] == ["unread"]
-    monkeypatch.setattr(texts.shutil, "which", lambda name: name == "pdftotext" or None)
-    monkeypatch.setattr(texts, "run", lambda *command: SENTENCE["el"] + "\f\f")
-    assert [p["how"] for p in texts.pieces(tmp_path / "two.pdf")] == ["text", "unread"] and "install tesseract" in capsys.readouterr().err
+    assert hows("p.png", "ru", "en") == ["unread"] and hows("p.png", "en") == ["ocr"]
+    there.clear()
+    assert hows("p.png", "en") == ["unread"]
+    with pytest.raises(RuntimeError, match="pdftotext is not installed"):
+        hows("two.pdf", "en")
+    there.add("pdftotext")
+    assert hows("two.pdf", "en") == ["text", "unread"], "a page nothing here can make a picture of"
 
 
 @pytest.mark.skipif(not (shutil.which("tesseract") and shutil.which("pdftoppm")), reason="needs tesseract and poppler")
@@ -277,4 +280,5 @@ def test_a_missing_language_leaves_the_pages_that_have_a_text(case, tmp_path, mo
     assert look["state"] == "ok" and look["unread"] == [cid], "found, and a page is still for a person to read"
     monkeypatch.undo()
     carrier = next(c for c in desk.evidence["carriers"] if c["id"] == cid)
-    assert "unread" not in {p["how"] for p in texts.kept(case, carrier, ("ar", "en"))}, "read again once the data is there"
+    if not texts.lacking(("ar", "en")):
+        assert "unread" not in {p["how"] for p in texts.kept(case, carrier, ("ar", "en"))}, "read again once the data is there"

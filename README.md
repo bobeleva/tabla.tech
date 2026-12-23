@@ -155,17 +155,18 @@ side, each file read by both readers.
   corrections are welcome. One more language is one more file in `words/`, a line in `say.py` and one in
   `schema/case.schema.json`.
 - `tools/texts.py`, `tools/mac_read.swift`: the text of each file, piece by piece (messages, mailboxes, slides,
-  calendar entries), with OCR for pictures, so that quotations can be looked up in it. PDFs are read with
-  poppler (`pdftotext`, `pdftoppm`) and pictures with tesseract; on a Mac with the system's PDFKit and Vision,
-  through `mac_read.swift`, compiled once into the user's cache folder with `swiftc` (Xcode's command-line
-  tools). Pictures are read in the languages the case names in `file_languages`, or in its own and English;
-  tesseract needs the data of each, and says which is missing. In pictures Chinese is read in simplified
-  characters; a picture of traditional ones is for a person to read. Vision does not read Greek: with Greek
-  among the languages, a Mac needs tesseract and poppler too (`brew install tesseract tesseract-lang poppler`),
-  and until then says of a picture that it was not read. Quotations are compared without the marks of direction,
-  vowel signs, stretched letters and letter forms of Arabic, and a Chinese quotation of three characters is long
-  enough to look up. In a picture an accent on a Latin or Greek letter does not count either, and a letter may
-  be read as its twin of another alphabet, a Greek or Russian capital A as the Latin one.
+  calendar entries), with OCR for pictures, so that quotations can be looked up in it. The text of a PDF comes
+  from poppler (`pdftotext`, `pdftoppm`) and pictures are read by tesseract, on Linux, macOS and Windows alike.
+  A Mac reads with its own Vision as well, through `mac_read.swift`, compiled once into the user's cache folder
+  with `swiftc` (Xcode's command-line tools): where both are there both read, since each finds words the other
+  misses, and where neither poppler nor tesseract is, the system's PDFKit and Vision do it alone. Pictures are
+  read in the languages the case names in `file_languages`, or in its own and English; a picture in a language
+  nothing here reads is said to be unread. In pictures Chinese is read in simplified characters; a picture of
+  traditional ones is for a person to read. Vision does not read Greek, so with Greek among the languages a Mac
+  needs tesseract (`brew install tesseract tesseract-lang poppler`). Quotations are compared without the marks
+  of direction, vowel signs, stretched letters and letter forms of Arabic, and a Chinese quotation of three
+  characters is long enough to look up. In a picture an accent on a Latin or Greek letter does not count either,
+  and a letter may be read as its twin of another alphabet, a Greek capital A as the Latin one.
 - `tools/sampling.py`: section 4 of the method, in exact arithmetic and without packages, with the order in
   which a sample is drawn so that anybody can repeat it; `python tools/sampling.py tables` prints the tables
   of the method.
